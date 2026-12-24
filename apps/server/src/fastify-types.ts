@@ -1,10 +1,10 @@
+import type { Logger } from '@mirro/runtime';
 import type {
   FastifyInstance,
   RawReplyDefaultExpression,
   RawRequestDefaultExpression,
   RawServerDefault,
 } from 'fastify';
-import type { Logger } from 'pino';
 
 /**
  * Our Fastify instance type. Fastify infers its logger type from `loggerInstance`, so an instance built with our

@@ -1,5 +1,14 @@
 import { type DestinationStream, type Logger, type LoggerOptions, pino } from 'pino';
-import type { Config } from './config';
+
+/** Log levels accepted in LOG_LEVEL, most to least severe. */
+export const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
+export type LogLevel = (typeof LOG_LEVELS)[number];
+export type LogFormat = 'pretty' | 'json';
+
+export interface LoggerSettings {
+  logLevel: LogLevel;
+  logFormat: LogFormat;
+}
 
 /**
  * Tokens can arrive in the URL (`/board/{id}?token=...`, section 1), so request URLs are logged with the
@@ -15,7 +24,7 @@ const REDACTED = '[redacted]';
  * Structured JSON logs (pretty-printed in development). Redaction runs on the final log line and is inherited
  * by child loggers, including the per-request loggers Fastify creates, so no code path can log these raw.
  */
-export function loggerOptions(config: Pick<Config, 'logLevel'>, name: string): LoggerOptions {
+export function loggerOptions(config: Pick<LoggerSettings, 'logLevel'>, name: string): LoggerOptions {
   return {
     name,
     level: config.logLevel,
@@ -42,7 +51,7 @@ export function loggerOptions(config: Pick<Config, 'logLevel'>, name: string): L
  * pino-pretty is a dev dependency, loaded only when the pretty format is used.
  */
 export async function createLogger(
-  config: Pick<Config, 'logLevel' | 'logFormat'>,
+  config: LoggerSettings,
   name: string,
   destination?: DestinationStream,
 ): Promise<Logger> {

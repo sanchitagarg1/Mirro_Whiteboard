@@ -1,10 +1,11 @@
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import type { Database } from '@mirro/db';
+import { createLogger } from '@mirro/runtime';
 import { WS_PATHS } from '@mirro/shared';
-import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { type AppDeps, buildApp } from './app';
@@ -19,6 +20,8 @@ const fakeDatabase = {
   close: async () => {},
 } as unknown as Database;
 
+// Generated per run: a literal secret-looking string would (rightly) trip the gitleaks pre-commit hook.
+const TEST_SECRET = randomBytes(24).toString('hex');
 let tempDir: string;
 let distDir: string;
 const running: ReturnType<typeof buildApp>[] = [];
@@ -40,8 +43,8 @@ afterAll(async () => {
 
 async function startServer(config: Partial<AppDeps['config']> = {}) {
   const app = buildApp({
-    config: { trustProxy: true, allowedOrigins: [], webDistDir: distDir, ...config },
-    logger: pino({ level: 'silent' }),
+    config: { trustProxy: true, allowedOrigins: [], webDistDir: distDir, internalSecret: TEST_SECRET, ...config },
+    logger: await createLogger({ logLevel: 'silent', logFormat: 'json' }, 'test'),
     database: fakeDatabase,
     state: { shuttingDown: false },
   });
@@ -193,5 +196,37 @@ describe('web app on the shared port', () => {
     expect(page.statusCode).toBe(503);
     expect(page.body).toContain('npm run build');
     expect((await app.inject({ url: '/healthz' })).statusCode).toBe(200);
+  });
+});
+
+describe('internal API for the worker', () => {
+  it('answers /internal/ping with the right secret', async () => {
+    const { app } = await startServer();
+    const response = await app.inject({ url: '/internal/ping', headers: { authorization: `Bearer ${TEST_SECRET}` } });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ status: 'ok' });
+  });
+
+  it.each([
+    ['no header', undefined],
+    ['a wrong secret', 'Bearer not-the-secret'],
+    ['the secret without the Bearer scheme', TEST_SECRET],
+    ['an empty bearer', 'Bearer '],
+  ])('refuses %s with 401', async (_label, authorization) => {
+    const { app } = await startServer();
+    const headers = authorization === undefined ? {} : { authorization };
+    expect((await app.inject({ url: '/internal/ping', headers })).statusCode).toBe(401);
+  });
+
+  it('is disabled (503) when INTERNAL_SECRET is not configured', async () => {
+    const { app } = await startServer({ internalSecret: undefined });
+    const response = await app.inject({ url: '/internal/ping', headers: { authorization: 'Bearer anything' } });
+    expect(response.statusCode).toBe(503);
+  });
+
+  it('never falls back to the web app for /internal paths', async () => {
+    const { app } = await startServer();
+    const response = await app.inject({ url: '/internal/nope', headers: { accept: 'text/html' } });
+    expect(response.statusCode).not.toBe(200);
   });
 });

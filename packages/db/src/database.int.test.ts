@@ -1,6 +1,5 @@
-import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { eq, sql } from 'drizzle-orm';
@@ -60,19 +59,25 @@ describe(`database (${kind})`, () => {
     await expect(database.ping()).resolves.toBeUndefined();
   });
 
-  it.skipIf(kind !== 'pglite')('refuses to open a PGlite folder that another process holds', async () => {
+  it.skipIf(kind !== 'pglite')('refuses a second open of the same PGlite folder', async () => {
     // The lock check runs before PGlite starts, so this fails fast without touching the folder.
+    // Cross-process cases (another holder, a holder killed with SIGKILL) are in directory-lock.int.test.ts.
     await expect(open()).rejects.toBeInstanceOf(DatabaseLockedError);
   });
 
-  it.skipIf(kind !== 'pglite')('reopens after close, even over a stale lock left by a crashed process', async () => {
-    await database.close();
-    const deadPid = spawnSync(process.execPath, ['-e', '']).pid; // a process that has already exited
-    writeFileSync(`${pgliteDir}.lock`, String(deadPid));
+  it.skipIf(kind !== 'pglite')(
+    'reopens after close, ignoring a leftover PID lock file even if that PID is alive',
+    async () => {
+      await database.close();
+      // The old PID-file lock could leave `pglite.lock` behind; Windows then reused the PID for another program and
+      // the server refused to start. Our parent process is alive and is not Mirro: the file must not matter.
+      writeFileSync(`${pgliteDir}.lock`, String(process.ppid));
 
-    database = await open();
-    await expect(database.ping()).resolves.toBeUndefined();
-  });
+      database = await open();
+      await expect(database.ping()).resolves.toBeUndefined();
+      expect(existsSync(`${pgliteDir}.lock`)).toBe(false); // cleaned up
+    },
+  );
 });
 
 describe.runIf(testDatabaseUrl)('Postgres: two instances starting together', () => {

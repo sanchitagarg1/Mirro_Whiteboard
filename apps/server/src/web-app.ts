@@ -5,7 +5,7 @@ import type { FastifyRequest } from 'fastify';
 import type { MirroFastify } from './fastify-types';
 
 /** Paths that belong to the server. They never fall back to the web app, so a typo in an API call is a real 404. */
-const SERVER_PATH_PREFIXES = ['/api/', '/ws/', '/healthz', '/readyz'];
+const SERVER_PATH_PREFIXES = ['/api/', '/ws/', '/internal/', '/healthz', '/readyz'];
 
 const NOT_BUILT_MESSAGE = [
   'The Mirro web app has not been built yet, so this server has nothing to show here.',

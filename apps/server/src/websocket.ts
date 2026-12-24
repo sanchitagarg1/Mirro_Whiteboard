@@ -1,6 +1,6 @@
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
-import type { Logger } from 'pino';
+import type { Logger } from '@mirro/runtime';
 import { type WebSocket, WebSocketServer } from 'ws';
 import { firstHeaderValue, isAllowedOrigin } from './origin';
 

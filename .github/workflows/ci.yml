@@ -35,6 +35,15 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      # The production bundles must actually start: catches bundling mistakes (missing dependency, migrations path).
+      - name: Production server passes the smoke test, worker connects
+        run: |
+          export INTERNAL_SECRET="$(openssl rand -hex 32)" NODE_ENV=production LOG_FORMAT=json
+          node --enable-source-maps apps/server/dist/main.js > server.log 2>&1 &
+          npm run smoke -- http://127.0.0.1:4000 --wait 60 || { cat server.log; exit 1; }
+          HEARTBEAT_MS=1000 node --enable-source-maps apps/worker/dist/main.js > worker.log 2>&1 &
+          sleep 5
+          grep -q '"msg":"connected to the server"' worker.log || { cat worker.log; exit 1; }
 
   integration:
     name: Integration tests (${{ matrix.database }})

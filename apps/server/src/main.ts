@@ -1,9 +1,8 @@
 import { DatabaseLockedError, openDatabase } from '@mirro/db';
+import { createLogger, createShutdown, loadDotEnv } from '@mirro/runtime';
 import { buildApp, type ServerState } from './app';
-import { ConfigError, loadConfig, loadDotEnv } from './config';
-import { createLogger } from './logger';
+import { ConfigError, loadConfig } from './config';
 import { assertPortFree, PortInUseError } from './port';
-import { createShutdown } from './shutdown';
 
 // Startup order matters: config -> logger -> port check -> database -> migrations -> HTTP -> signal handlers.
 // Each failure exits with a message that says what to do, not a stack trace.

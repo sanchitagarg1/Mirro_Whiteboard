@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import type { Database } from '@mirro/db';
+import type { Logger } from '@mirro/runtime';
 import Fastify from 'fastify';
-import type { Logger } from 'pino';
 import type { Config } from './config';
 import { echoRoute } from './echo';
+import { registerInternalRoutes } from './internal';
 import { registerWebApp } from './web-app';
 import { attachWebSockets } from './websocket';
 
@@ -13,7 +14,7 @@ export interface ServerState {
 }
 
 export interface AppDeps {
-  config: Pick<Config, 'trustProxy' | 'allowedOrigins' | 'webDistDir'>;
+  config: Pick<Config, 'trustProxy' | 'allowedOrigins' | 'webDistDir' | 'internalSecret'>;
   logger: Logger;
   database: Database;
   state: ServerState;
@@ -50,6 +51,8 @@ export function buildApp({ config, logger, database, state }: AppDeps) {
       return reply.code(503).send({ status: 'unavailable', reason: 'database unreachable' });
     }
   });
+
+  registerInternalRoutes(app, config.internalSecret);
 
   const sockets = attachWebSockets(app.server, {
     routes: [echoRoute],

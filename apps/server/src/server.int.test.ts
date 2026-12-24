@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import net from 'node:net';
 import os from 'node:os';
@@ -7,9 +7,9 @@ import path from 'node:path';
 import { Writable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { type Database, openDatabase } from '@mirro/db';
+import { createLogger } from '@mirro/runtime';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type App, buildApp, type ServerState } from './app';
-import { createLogger } from './logger';
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL || undefined;
 const kind = testDatabaseUrl ? 'postgres' : 'pglite';
@@ -32,7 +32,12 @@ describe(`HTTP app with a real database (${kind})`, () => {
     const logger = await createLogger({ logLevel: 'info', logFormat: 'json' }, 'test', logs);
     database = await openDatabase({ databaseUrl: testDatabaseUrl, pgliteDir: path.join(tempDir, 'pglite'), logger });
     await database.migrate();
-    const config = { trustProxy: true, allowedOrigins: [], webDistDir: path.join(tempDir, 'no-web-build') };
+    const config = {
+      trustProxy: true,
+      allowedOrigins: [],
+      webDistDir: path.join(tempDir, 'no-web-build'),
+      internalSecret: undefined,
+    };
     app = buildApp({ config, logger, database, state });
     await app.ready();
   });
@@ -105,7 +110,7 @@ describe(`server process (${kind})`, () => {
     return { child, exitCode, output: () => output };
   }
 
-  it('starts, serves /readyz, and on SIGTERM shuts down cleanly and releases the PGlite lock', async () => {
+  it('starts, serves /readyz, and on SIGTERM shuts down cleanly and frees the database folder', async () => {
     const port = await freePort();
     const server = startServer({ PORT: String(port), PGLITE_DIR: 'pglite' });
     try {
@@ -120,7 +125,12 @@ describe(`server process (${kind})`, () => {
       server.child.kill('SIGTERM');
       expect(await server.exitCode).toBe(0);
       expect(server.output()).toContain('"msg":"shutdown complete"');
-      if (kind === 'pglite') expect(existsSync(path.join(tempDir, 'pglite.lock'))).toBe(false);
+      if (kind === 'pglite') {
+        // The folder lock went away with the process: the database opens again at once.
+        const silent = { info() {}, warn() {} };
+        const reopened = await openDatabase({ pgliteDir: path.join(tempDir, 'pglite'), logger: silent });
+        await reopened.close();
+      }
     } finally {
       server.child.kill();
       await server.exitCode;
