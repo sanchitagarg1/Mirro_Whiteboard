@@ -20,3 +20,18 @@ jobs:
           node-version: 22
       # Same pinned gitleaks version and script as the local pre-commit hook.
       - run: npm run secrets:scan
+
+  check:
+    name: Lint, typecheck, unit tests, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build

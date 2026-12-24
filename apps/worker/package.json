@@ -1,0 +1,13 @@
+{
+  "name": "@mirro/worker",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Async AI worker: claims jobs and submits results over internal HTTP, never opens the database",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  // No Node or DOM types on purpose: this package runs in the browser, the server and the worker,
+  // so using an API that only one of them has is a type error here.
+  "extends": "../../tsconfig.base.json",
+  "include": ["src"]
+}

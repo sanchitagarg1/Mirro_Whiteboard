@@ -1,0 +1,13 @@
+{
+  "name": "@mirro/sync",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Realtime sync server: one live Yjs document per board (Hocuspocus v4)",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}

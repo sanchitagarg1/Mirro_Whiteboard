@@ -1,0 +1,24 @@
+{
+  // Shared compiler settings. Every workspace extends this and adds its own `types` and `lib`.
+  // TypeScript 7 notes: `types` defaults to [] (list globals explicitly), `strict` is on by default,
+  // and `moduleResolution` must be `bundler` or `nodenext`.
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023"],
+    "module": "esnext",
+    // Workspaces import each other's TypeScript source through package.json "exports".
+    // Vite, Vitest, tsx and esbuild all resolve this way, so no build step between packages.
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true,
+    // Type checking only. Bundling is done by Vite (web) and esbuild (server, worker).
+    "noEmit": true,
+    "types": []
+  }
+}
