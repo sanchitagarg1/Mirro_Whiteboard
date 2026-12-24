@@ -18,12 +18,12 @@ npm run dev      # development: server + worker + web app, all reloading on code
 Open http://localhost:5173. The first run creates `.env` from `.env.example` and generates the secret the server and
 worker share.
 
-| Command                  | What it does                                                                                                                                                                                                      |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run dev`            | Server (port 4000), worker and Vite web app (port 5173), each restarting or reloading on changes.                                                                                                                 |
-| `npm start`              | Production build, then server and worker. Web app, API and WebSockets all on **one port: 4000**.                                                                                                                  |
-| `npm run share`          | A temporary public **HTTPS link** through a Cloudflare quick tunnel (no account). Uses the server on port 4000, or runs `npm start` first. Prints the link, a QR code, and the address for devices on your Wi-Fi. |
-| `npm run smoke -- <url>` | Checks a running Mirro from outside: health, readiness, web page, WebSocket. Works on localhost, a LAN address or the tunnel link.                                                                                |
+| Command                  | What it does                                                                                                                                                                                                                 |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`            | Server (port 4000), worker and Vite web app (port 5173), each restarting or reloading on changes.                                                                                                                            |
+| `npm start`              | Production build, then server and worker. Web app, API and WebSockets all on **one port: 4000**.                                                                                                                             |
+| `npm run share`          | A temporary public **HTTPS link** through a Cloudflare quick tunnel (no account). Uses the server on port 4000, or runs `npm start` first. Prints the link, a QR code, and the address for devices on your Wi-Fi.            |
+| `npm run smoke -- <url>` | Checks a running Mirro from outside: health, web page, WebSocket, the whole section 1 API contract, live sync between two clients, read-only viewers, parallel writes. Works on localhost, a LAN address or the tunnel link. |
 
 ### Try it
 
