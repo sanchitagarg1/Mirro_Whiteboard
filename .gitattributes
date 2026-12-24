@@ -1,0 +1,9 @@
+# Store and check out text with LF on every OS, so shell hooks and snapshots behave the same on Windows.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.webp binary
+*.woff2 binary
+*.wasm binary

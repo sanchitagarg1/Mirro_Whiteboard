@@ -1,0 +1,15 @@
+{
+  "name": "mirro",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Realtime collaborative whiteboard with an AI facilitator",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "prepare": "node scripts/install-hooks.mjs",
+    "secrets:scan": "node scripts/gitleaks.mjs git --redact --verbose --no-banner",
+    "secrets:scan:staged": "node scripts/gitleaks.mjs git --pre-commit --staged --redact --verbose --no-banner"
+  }
+}

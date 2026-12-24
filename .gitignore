@@ -1,0 +1,38 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+*.tsbuildinfo
+
+# Local database (PGlite) and other runtime data. Root only, so src/**/data stays tracked.
+/data/
+
+# Secrets: only the example file is committed
+.env
+.env.*
+!.env.example
+
+# Tools downloaded by scripts (pinned gitleaks binary)
+/.tools/
+
+# Test output
+coverage/
+playwright-report/
+test-results/
+blob-report/
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# Editors and local agent settings
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.claude/settings.local.json
+
+docs/
+*.md
+!README.md

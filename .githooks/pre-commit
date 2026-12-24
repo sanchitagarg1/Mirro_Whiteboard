@@ -1,0 +1,3 @@
+#!/bin/sh
+# Blocks the commit when the staged changes contain a secret. See scripts/gitleaks.mjs.
+exec node scripts/gitleaks.mjs git --pre-commit --staged --redact --verbose --no-banner

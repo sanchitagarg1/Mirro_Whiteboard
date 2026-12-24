@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: Secret scan (full history)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # every commit, not just the tip
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # Same pinned gitleaks version and script as the local pre-commit hook.
+      - run: npm run secrets:scan
