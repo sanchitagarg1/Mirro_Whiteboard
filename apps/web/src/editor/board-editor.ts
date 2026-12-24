@@ -28,6 +28,7 @@ import type { Camera } from '../canvas/camera';
 import { toScreen } from '../canvas/camera';
 import type { CanvasView, InputHandler } from '../canvas/canvas-view';
 import { HANDLES, type Handle, handleCursor, handlePoints, resizeBox } from './resize';
+import { TextEditor } from './text-editor';
 import { TOOL_KEYS, type Tool, type UiStore } from './ui-store';
 
 type CreateTool = Extract<Tool, 'sticky' | 'rect' | 'ellipse' | 'text' | 'frame'>;
@@ -79,18 +80,36 @@ export class BoardEditor implements InputHandler {
   private selectionTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly cleanups: Array<() => void> = [];
 
+  private readonly canEdit: boolean;
+  /** Recorded as each new object's author (the facilitator later knows who wrote what). */
+  private readonly userId: string | null;
+  private readonly text: TextEditor;
+
   constructor(
     private readonly view: CanvasView,
     private readonly session: BoardSession,
     private readonly ui: UiStore,
-    private readonly canEdit: boolean,
-    /** Recorded as each new object's author (the facilitator later knows who wrote what). */
-    private readonly userId: string | null = null,
+    options: { canEdit: boolean; userId: string | null; textLayer: HTMLElement },
   ) {
+    this.canEdit = options.canEdit;
+    this.userId = options.userId;
+    this.text = new TextEditor(view, session, options.textLayer, (refocusBoard) => {
+      this.ui.setState({ editingId: null });
+      if (refocusBoard) view.focus();
+    });
     view.setInputHandler(this);
     view.setOverlayPainter((ctx, camera) => this.paintOverlay(ctx, camera));
     this.cleanups.push(
       ui.subscribe((state, previous) => {
+        if (state.editingId !== previous.editingId) {
+          // Synchronous, so the textarea gets focus inside the tap or click (phones then show the keyboard).
+          if (state.editingId && !this.text.open(state.editingId)) {
+            this.ui.setState({ editingId: null });
+            return;
+          }
+          if (!state.editingId) this.text.close();
+          view.setEditingId(state.editingId);
+        }
         if (state.selection !== previous.selection) {
           view.requestOverlay();
           this.publishSelection();
@@ -122,6 +141,7 @@ export class BoardEditor implements InputHandler {
 
   destroy(): void {
     this.cancelGesture();
+    this.text.destroy();
     for (const cleanup of this.cleanups) cleanup();
     clearTimeout(this.selectionTimer);
     this.view.setInputHandler(null);
@@ -559,6 +579,7 @@ export class BoardEditor implements InputHandler {
       ),
     );
     if (!id) return;
+    this.session.undo.stopCapturing(); // creating is its own undo step, apart from typing into it
     this.ui.setState({ tool: 'select', selection: [id] });
     if (tool === 'sticky' || tool === 'text') this.startEditing(id);
   }

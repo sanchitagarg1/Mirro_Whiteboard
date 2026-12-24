@@ -4,7 +4,7 @@ import { copyObjects, isClipboardPayload, pasteObjects } from './clipboard';
 import type { DisplayItem } from './display-list';
 import { getObject, getObjects } from './document';
 import { distanceToSegment, hitsItem, topmostHit } from './hit-test';
-import { createObject, moveObjects, resizeObject, setText, updateObject } from './operations';
+import { createObject, editText, moveObjects, resizeObject, setText, textEdit, updateObject } from './operations';
 import { sticky, syncAll, twoReplicas } from './test-helpers';
 import { bindTextCursor } from './text-cursor';
 import { asOneUndoStep, createUndoManager } from './undo';
@@ -194,5 +194,53 @@ describe('text cursor across remote edits', () => {
     syncAll(mine, theirs);
     expect(cursor.resolve()).toEqual({ start: 10, end: 15 }); // still "world"
     expect(getObject(mine, 'n1')?.text.slice(10, 15)).toBe('world');
+  });
+});
+
+describe('textEdit (typing in a text editor)', () => {
+  it('places an ambiguous insert or delete at the caret', () => {
+    // "aa" -> "aaa" with the caret at 2: the new "a" went in at 1, not at the end.
+    expect(textEdit('aa', 'aaa', 2)).toEqual({ start: 1, deleteCount: 0, insert: 'a' });
+    expect(textEdit('aa', 'aaa')).toEqual({ start: 2, deleteCount: 0, insert: 'a' }); // without a caret: the end
+    // Backspace in the middle of "aaa" (caret now at 1).
+    expect(textEdit('aaa', 'aa', 1)).toEqual({ start: 1, deleteCount: 1, insert: '' });
+    // Replacing a selection.
+    expect(textEdit('hello world', 'hello there', 11)).toEqual({ start: 6, deleteCount: 5, insert: 'there' });
+    expect(textEdit('same', 'same', 2)).toBeNull();
+  });
+
+  it('never splits an emoji, and a stale caret still gives the right text', () => {
+    const edit = textEdit('a😃b', 'a😄b', 3);
+    expect(edit).toEqual({ start: 1, deleteCount: 2, insert: '😄' });
+    for (const cursor of [0, 2, 5, 99, -1]) {
+      const e = textEdit('abcabc', 'abXcabc', cursor);
+      if (!e) throw new Error('no edit');
+      const result = 'abcabc'.slice(0, e.start) + e.insert + 'abcabc'.slice(e.start + e.deleteCount);
+      expect(result).toBe('abXcabc');
+    }
+  });
+
+  it('with the caret, a concurrent edit keeps its place relative to what I typed', () => {
+    const [mine, theirs] = twoReplicas((doc) => {
+      createObject(doc, sticky({ text: 'aa' }), { origin: 'setup', id: 'n1' });
+    });
+    setText(mine, 'n1', 'aXa', { origin: 'me' }, 2); // I type X between the two letters
+    setText(theirs, 'n1', 'aaZ', { origin: 'them' }, 3); // they add Z at the end
+    syncAll(mine, theirs);
+    expect(getObject(mine, 'n1')?.text).toBe('aXaZ');
+    expect(getObject(theirs, 'n1')?.text).toBe('aXaZ');
+  });
+});
+
+describe('editText', () => {
+  it('applies one edit with positions clamped to the current text', () => {
+    const doc = new Y.Doc();
+    const ctx = { origin: 'me' };
+    const id = createObject(doc, sticky({ text: 'hello' }), ctx);
+    expect(editText(doc, id, { start: 5, deleteCount: 0, insert: ' world' }, ctx).text).toBe('hello world');
+    expect(editText(doc, id, { start: 0, deleteCount: 6, insert: '' }, ctx).text).toBe('world');
+    expect(editText(doc, id, { start: 99, deleteCount: 99, insert: '!' }, ctx).text).toBe('world!');
+    expect(editText(doc, id, { start: -3, deleteCount: 1, insert: 'W' }, ctx).text).toBe('World!');
+    expect(() => editText(doc, 'missing', { start: 0, deleteCount: 0, insert: 'x' }, ctx)).toThrow(/not found/);
   });
 });

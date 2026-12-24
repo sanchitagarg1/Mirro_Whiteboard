@@ -12,8 +12,11 @@ export interface PaintContext {
   text: TextCache;
 }
 
-const FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-const LINE_HEIGHT = 1.3;
+/** Shared with the text editor overlay, so editing text looks exactly like the drawn text. */
+export const FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+export const LINE_HEIGHT = 1.3;
+/** Inner padding of stickies, rectangles and ellipses (text objects have none). */
+export const TEXT_PADDING = 12;
 /** Below this many screen pixels per line, text is drawn as faint bars instead (section 7: simplify far out). */
 const MIN_READABLE_PX = 5;
 
@@ -67,7 +70,7 @@ function paintShape(pc: PaintContext, item: Extract<DisplayItem, { kind: 'shape'
   }
 
   if (item.text !== '' && !tiny) {
-    const padding = item.shape === 'text' ? 0 : 12;
+    const padding = item.shape === 'text' ? 0 : TEXT_PADDING;
     paintText(pc, item.text, {
       x: item.x + padding,
       y: item.y + padding,

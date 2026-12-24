@@ -1,84 +1,21 @@
-import { type APIRequestContext, type Browser, expect, type Page, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import {
+  type ApiObject,
+  addObject,
+  drag,
+  newSession,
+  objects,
+  openBoard,
+  otherPerson,
+  toPage,
+  zoomOf,
+} from './helpers';
 
 /**
  * Editing on the canvas (section 7, step 12): tools, create, select, marquee, move, resize, connectors, delete,
  * nudge, copy, paste, duplicate, colours, z-order and per-user undo. Every check reads the board back through the
  * REST API, so it proves the change reached the server, not just the screen.
  */
-interface Session {
-  board_id: string;
-  owner_token: string;
-  editor_token: string;
-  viewer_token: string;
-}
-
-interface ApiObject {
-  id: string;
-  type: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  z: string;
-  text: string;
-  color: string | null;
-  parentId: string | null;
-  from: string | null;
-  to: string | null;
-  createdBy: string | null;
-}
-
-async function newSession(request: APIRequestContext): Promise<Session> {
-  return (await (await request.post('/api/eval/session')).json()) as Session;
-}
-
-async function addObject(request: APIRequestContext, session: Session, body: Record<string, unknown>) {
-  const response = await request.post(`/api/boards/${session.board_id}/objects`, {
-    headers: { authorization: `Bearer ${session.owner_token}` },
-    data: body,
-  });
-  return ((await response.json()) as { id: string }).id;
-}
-
-async function objects(request: APIRequestContext, session: Session): Promise<ApiObject[]> {
-  const response = await request.get(`/api/boards/${session.board_id}/objects`, {
-    headers: { authorization: `Bearer ${session.owner_token}` },
-  });
-  return ((await response.json()) as { objects: ApiObject[] }).objects;
-}
-
-async function openBoard(page: Page, session: Session, token: string) {
-  await page.goto(`/board/${session.board_id}#token=${token}`);
-  await expect(page.locator('[role="status"][data-state="live"]')).toBeVisible();
-  const canvas = page.getByTestId('canvas');
-  await canvas.focus();
-  return canvas;
-}
-
-/** Page coordinates of a board point, from the camera the canvas exposes. */
-async function toPage(page: Page, point: { x: number; y: number }) {
-  return page.getByTestId('canvas').evaluate((element, point) => {
-    const data = (element as HTMLElement).dataset;
-    const rect = element.getBoundingClientRect();
-    const zoom = Number(data.zoom);
-    return {
-      x: rect.left + (point.x - Number(data.cameraX)) * zoom,
-      y: rect.top + (point.y - Number(data.cameraY)) * zoom,
-    };
-  }, point);
-}
-
-async function zoomOf(page: Page) {
-  return Number(await page.getByTestId('canvas').getAttribute('data-zoom'));
-}
-
-async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down();
-  await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 4 });
-  await page.mouse.move(to.x, to.y, { steps: 4 });
-  await page.mouse.up();
-}
 
 test('N then click adds a sticky; R then drag draws a rectangle of that size', async ({ page, request }) => {
   const session = await newSession(request);
@@ -244,19 +181,12 @@ test('a viewer has only Select and Pan, and cannot create anything', async ({ pa
   expect((await objects(request, session)).map((o) => o.text)).toEqual(['look only']);
 });
 
-async function secondUser(browser: Browser, session: Session) {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await openBoard(page, session, session.owner_token);
-  return { page, close: () => context.close() };
-}
-
 test("undo reverts only my own change, never another person's", async ({ page, request, browser }) => {
   const session = await newSession(request);
   await addObject(request, session, { type: 'sticky', x: 0, y: 0, w: 100, h: 100, text: 'mine' });
   await addObject(request, session, { type: 'sticky', x: 300, y: 0, w: 100, h: 100, text: 'theirs' });
   await openBoard(page, session, session.editor_token);
-  const other = await secondUser(browser, session);
+  const other = await otherPerson(browser, session, session.owner_token);
 
   // I move "mine"; then the other person moves "theirs".
   const mine = await toPage(page, { x: 50, y: 50 });

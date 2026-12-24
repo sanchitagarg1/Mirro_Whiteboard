@@ -112,9 +112,54 @@ export function updateObject(doc: Y.Doc, id: string, patch: ObjectPatch, { origi
   }, origin);
 }
 
-/** Replaces an object's text with a minimal character-level change, so concurrent edits elsewhere in it survive. */
-export function setText(doc: Y.Doc, id: string, text: string, context: OperationContext): BoardObject {
-  return updateObject(doc, id, { text }, context);
+/**
+ * Replaces an object's text with a minimal character-level change, so concurrent edits elsewhere in it survive.
+ * `cursor` (the caret position in `text` right after the edit, from a text editor) places an ambiguous edit where
+ * the person actually typed: typing "a" between the two letters of "aa" inserts at 1, not at the end.
+ */
+export function setText(
+  doc: Y.Doc,
+  id: string,
+  text: string,
+  { origin }: OperationContext,
+  cursor?: number,
+): BoardObject {
+  return doc.transact(() => {
+    const map = objectMap(doc, id);
+    const current = map && readObject(id, map);
+    if (!map || !current) throw new OperationError('not_found', `object ${id} not found`);
+    setTextField(map, text, cursor);
+    return readObject(id, map) as BoardObject;
+  }, origin);
+}
+
+/**
+ * Applies one edit (delete `deleteCount` characters at `start`, then insert) to an object's text, with positions
+ * clamped to the current text. The text editor uses it when a keyboard composition (phone keyboards, Chinese or
+ * Japanese input) finishes after someone else changed the same text, so their change is kept.
+ */
+export function editText(
+  doc: Y.Doc,
+  id: string,
+  edit: { start: number; deleteCount: number; insert: string },
+  { origin }: OperationContext,
+): BoardObject {
+  return doc.transact(() => {
+    const map = objectMap(doc, id);
+    const current = map && readObject(id, map);
+    if (!map || !current) throw new OperationError('not_found', `object ${id} not found`);
+    let ytext = map.get('text');
+    if (!(ytext instanceof Y.Text)) {
+      ytext = new Y.Text(current.text);
+      map.set('text', ytext);
+    }
+    const text = ytext as Y.Text;
+    const start = Math.min(Math.max(0, Math.trunc(edit.start) || 0), text.length);
+    const deleteCount = Math.min(Math.max(0, Math.trunc(edit.deleteCount) || 0), text.length - start);
+    if (deleteCount > 0) text.delete(start, deleteCount);
+    if (edit.insert) text.insert(start, edit.insert);
+    return readObject(id, map) as BoardObject;
+  }, origin);
 }
 
 /** Moves objects by (dx, dy). Frames carry everything inside them; each object moves once. */
@@ -335,36 +380,61 @@ function restack(doc: Y.Doc, ids: readonly string[], where: 'front' | 'back', { 
   }, origin);
 }
 
-/** Minimal diff from the current text to `next`: one delete and one insert around the common prefix and suffix. */
-function setTextField(map: Y.Map<unknown>, next: string): void {
+/** Applies `textEdit` to the object's Y.Text. */
+function setTextField(map: Y.Map<unknown>, next: string, cursor?: number): void {
   const ytext = map.get('text');
   if (!(ytext instanceof Y.Text)) {
     map.set('text', new Y.Text(next)); // repair a malformed field
     return;
   }
-  const previous = ytext.toString();
-  if (previous === next) return;
-  let start = 0;
+  const edit = textEdit(ytext.toString(), next, cursor);
+  if (!edit) return;
+  if (edit.deleteCount > 0) ytext.delete(edit.start, edit.deleteCount);
+  if (edit.insert) ytext.insert(edit.start, edit.insert);
+}
+
+/**
+ * The smallest single edit (delete, then insert at `start`) that turns `previous` into `next`, found from the common
+ * prefix and suffix; null when they are equal. With `cursor` (the caret in `next` after the edit), the edit is
+ * placed so it ends at the caret, which settles ambiguous cases like repeated letters. The resulting text is the
+ * same either way; only where the change sits differs, and that matters when someone else edits concurrently.
+ */
+export function textEdit(
+  previous: string,
+  next: string,
+  cursor?: number,
+): { start: number; deleteCount: number; insert: string } | null {
+  if (previous === next) return null;
   const shorter = Math.min(previous.length, next.length);
-  while (start < shorter && previous.charCodeAt(start) === next.charCodeAt(start)) start++;
-  let endPrevious = previous.length;
-  let endNext = next.length;
-  while (
-    endPrevious > start &&
-    endNext > start &&
-    previous.charCodeAt(endPrevious - 1) === next.charCodeAt(endNext - 1)
-  ) {
-    endPrevious--;
-    endNext--;
+  let prefix = 0;
+  let suffix = 0;
+  if (cursor !== undefined && Number.isInteger(cursor) && cursor >= 0 && cursor <= next.length) {
+    // The edited region in `next` ends at the caret: the common suffix may not reach before it.
+    const maxSuffix = Math.min(shorter, next.length - cursor);
+    while (
+      suffix < maxSuffix &&
+      previous.charCodeAt(previous.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)
+    )
+      suffix++;
+    while (prefix < shorter - suffix && previous.charCodeAt(prefix) === next.charCodeAt(prefix)) prefix++;
+  } else {
+    while (prefix < shorter && previous.charCodeAt(prefix) === next.charCodeAt(prefix)) prefix++;
+    while (
+      suffix < shorter - prefix &&
+      previous.charCodeAt(previous.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)
+    )
+      suffix++;
   }
+  let start = prefix;
+  let endPrevious = previous.length - suffix;
+  let endNext = next.length - suffix;
   // Never split a surrogate pair (emoji and other characters outside the Basic Multilingual Plane).
   if (start > 0 && isHighSurrogate(previous.charCodeAt(start - 1))) start--;
   if (endPrevious < previous.length && isLowSurrogate(previous.charCodeAt(endPrevious))) {
     endPrevious++;
     endNext++;
   }
-  if (endPrevious > start) ytext.delete(start, endPrevious - start);
-  if (endNext > start) ytext.insert(start, next.slice(start, endNext));
+  return { start, deleteCount: endPrevious - start, insert: next.slice(start, endNext) };
 }
 
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;

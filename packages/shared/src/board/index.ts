@@ -12,6 +12,7 @@ export {
   createObject,
   deleteObject,
   deleteObjects,
+  editText,
   endPoint,
   initBoard,
   moveObjects,
@@ -22,6 +23,7 @@ export {
   resizeObject,
   sendToBack,
   setText,
+  textEdit,
   updateObject,
 } from './operations';
 export * from './text-cursor';

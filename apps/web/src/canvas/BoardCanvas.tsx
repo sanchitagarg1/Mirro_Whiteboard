@@ -22,13 +22,14 @@ export function BoardCanvas({
   userId: string | null;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const textLayerRef = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = useState<Mounted | null>(null);
 
   useEffect(() => {
-    if (!hostRef.current) return;
+    if (!hostRef.current || !textLayerRef.current) return;
     const view = new CanvasView(hostRef.current, session);
     const ui = createUiStore();
-    const editor = new BoardEditor(view, session, ui, canEdit, userId);
+    const editor = new BoardEditor(view, session, ui, { canEdit, userId, textLayer: textLayerRef.current });
     setMounted({ view, ui, editor });
     return () => {
       editor.destroy();
@@ -45,13 +46,15 @@ export function BoardCanvas({
         role="application"
         aria-label={
           canEdit
-            ? 'Board canvas. Tools: V select, N sticky note, R rectangle, O ellipse, T text, C connector, F frame. Scroll to pan, Ctrl and scroll to zoom. Arrow keys move the selection. The objects are listed for screen readers after it.'
+            ? 'Board canvas. Tools: V select, N sticky note, R rectangle, O ellipse, T text, C connector, F frame. Scroll to pan, Ctrl and scroll to zoom. Arrow keys move the selection, Enter edits its text. The objects are listed for screen readers after it.'
             : 'Board canvas, view only. Scroll to pan, Ctrl and scroll to zoom. The objects are listed for screen readers after it.'
         }
         // biome-ignore lint/a11y/noNoninteractiveTabindex: the canvas must take focus for keyboard pan and zoom
         tabIndex={0}
         data-testid="canvas"
       />
+      {/* Holds the text editor's textarea, above the canvas; outside it, so typing never triggers board shortcuts. */}
+      <div ref={textLayerRef} className="text-layer" />
       {mounted && (
         <>
           <Toolbar editor={mounted.editor} ui={mounted.ui} session={session} canEdit={canEdit} />
@@ -100,17 +103,24 @@ function ZoomControls({ view }: { view: CanvasView }) {
   );
 }
 
+const coarsePointer = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
+
 function EmptyState({ view, canEdit }: { view: CanvasView; canEdit: boolean }) {
   const count = useSyncExternalStore(view.subscribeObjectCount, view.getObjectCount);
   if (count > 0) return null;
+  const touch = coarsePointer();
+  let hint = 'You can view this board. Objects appear here as soon as someone adds them.';
+  if (canEdit && touch) {
+    hint =
+      'Tap the sticky note tool above, then tap the board. Double-tap a note to type in it; two fingers pan and zoom.';
+  } else if (canEdit) {
+    hint =
+      'Pick a tool above, or press N and click to add a sticky note. Double-click anywhere adds one too; double-click a note to type in it.';
+  }
   return (
     <div className="canvas-empty" aria-live="polite">
       <h2>This board is empty</h2>
-      <p className="muted">
-        {canEdit
-          ? 'Pick a tool above, or press N and click to add a sticky note. Double-click anywhere adds one too.'
-          : 'You can view this board. Objects appear here as soon as someone adds them.'}
-      </p>
+      <p className="muted">{hint}</p>
     </div>
   );
 }

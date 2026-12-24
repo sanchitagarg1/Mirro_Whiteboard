@@ -223,6 +223,32 @@ export class CanvasView {
     return () => this.changeListeners.delete(listener);
   }
 
+  getTheme(): Theme {
+    return this.theme;
+  }
+
+  /**
+   * Before editing an object's text: zooms in (up to 100%) if its text would be too small to read, or pans so the
+   * object is fully visible. Leaves the camera alone when the object is already readable and in view.
+   */
+  showForEditing(id: string, minZoom = 0.6): void {
+    const item = this.items.get(id);
+    if (!item || item.kind === 'connector') return;
+    const bounds = boxBounds(item);
+    if (this.camera.zoom < minZoom) {
+      this.setCamera(fitBounds(bounds, this.viewport, 48, 1));
+      return;
+    }
+    if (!containsBounds(visibleBounds(this.camera, this.viewport), bounds)) {
+      const zoom = this.camera.zoom;
+      this.setCamera({
+        zoom,
+        x: (bounds.minX + bounds.maxX) / 2 - this.viewport.width / (2 * zoom),
+        y: (bounds.minY + bounds.maxY) / 2 - this.viewport.height / (2 * zoom),
+      });
+    }
+  }
+
   getZoom(): number {
     return this.camera.zoom;
   }
@@ -620,6 +646,9 @@ export class CanvasView {
     // Focus for the shortcuts, but no keyboard focus ring for a mouse or finger (it returns on Tab).
     this.host.dataset.pointerFocus = '';
     this.focus();
+    // No compatibility mouse events after a touch: their mousedown would move focus back here and close the text
+    // editor (and the phone keyboard) that a double-tap just opened. Focus is handled above.
+    event.preventDefault();
     if (event.pointerType === 'touch') {
       this.touches.set(event.pointerId, this.pointerPosition(event));
       if (this.touches.size === 2) {

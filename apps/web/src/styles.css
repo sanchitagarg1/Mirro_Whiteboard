@@ -537,3 +537,38 @@ ul.here-now {
     top: 0.5rem;
   }
 }
+
+/* Text editing overlay (step 13): laid over the object, scaled with the zoom by the editor */
+.text-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.text-editor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  margin: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  overflow-wrap: break-word;
+  resize: none;
+  transform-origin: 0 0;
+  pointer-events: auto;
+}
+
+.text-editor[hidden] {
+  display: none;
+}
+
+.text-editor:focus-visible {
+  outline: none; /* the selection outline on the canvas marks the object being edited */
+}
