@@ -110,7 +110,12 @@ const STATE_LABEL: Record<ConnectionState, string> = {
 function ConnectionBadge({ session }: { session: BoardSession }) {
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   return (
-    <span className={`pill pill-${snapshot.state}`} role="status" data-state={snapshot.state}>
+    <span
+      className={`pill pill-${snapshot.state}`}
+      role="status"
+      data-state={snapshot.state}
+      data-unsynced={snapshot.unsynced}
+    >
       {STATE_LABEL[snapshot.state]}
     </span>
   );

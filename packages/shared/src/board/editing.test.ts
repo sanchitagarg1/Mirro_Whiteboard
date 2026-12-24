@@ -195,6 +195,37 @@ describe('text cursor across remote edits', () => {
     expect(cursor.resolve()).toEqual({ start: 10, end: 15 }); // still "world"
     expect(getObject(mine, 'n1')?.text.slice(10, 15)).toBe('world');
   });
+
+  it('two people typing at the same spot keep their own words together', () => {
+    const [a, b] = twoReplicas((doc) => {
+      createObject(doc, sticky({ text: 'x' }), { origin: 'setup', id: 'n1' });
+    });
+    const typist = (doc: Y.Doc, origin: string) => {
+      const cursor = bindTextCursor(doc, 'n1');
+      cursor.capture(1, 1); // both start right after "x"
+      return (char: string) => {
+        const at = cursor.resolve()?.start ?? 0;
+        const text = getObject(doc, 'n1')?.text ?? '';
+        setText(doc, 'n1', text.slice(0, at) + char + text.slice(at), { origin }, at + 1);
+        cursor.capture(at + 1, at + 1);
+      };
+    };
+    const typeA = typist(a, 'a');
+    const typeB = typist(b, 'b');
+    // Keystrokes alternate, each one synced before the next.
+    for (const [type, char] of [
+      [typeA, 'a'],
+      [typeB, 'b'],
+      [typeA, '1'],
+      [typeB, '2'],
+    ] as const) {
+      type(char);
+      syncAll(a, b);
+    }
+    const text = getObject(a, 'n1')?.text;
+    expect(['xa1b2', 'xb2a1']).toContain(text);
+    expect(getObject(b, 'n1')?.text).toBe(text);
+  });
 });
 
 describe('textEdit (typing in a text editor)', () => {

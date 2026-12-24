@@ -14,6 +14,8 @@ export interface SessionSnapshot {
   /** Set by the server when it authenticates the socket: viewers and commenters are read-only. */
   readOnly: boolean | undefined;
   refusedReason?: string;
+  /** Local changes the server has not confirmed yet (0 when everything typed here has reached the server). */
+  unsynced: number;
 }
 
 export interface Participant {
@@ -36,7 +38,7 @@ export class BoardSession {
    */
   readonly localOrigin = Object.freeze({ source: 'local-user' as const });
   readonly undo = createUndoManager(this.doc, this.localOrigin);
-  private snapshot: SessionSnapshot = { state: 'connecting', readOnly: undefined };
+  private snapshot: SessionSnapshot = { state: 'connecting', readOnly: undefined, unsynced: 0 };
   private participants: Participant[] = [];
   private hasBeenLive = false;
   private readonly listeners = new Set<() => void>();
@@ -59,6 +61,9 @@ export class BoardSession {
       onSynced: () => {
         this.hasBeenLive = true;
         this.update({ state: 'live' });
+      },
+      onUnsyncedChanges: ({ number }) => {
+        if (number !== this.snapshot.unsynced) this.update({ unsynced: number });
       },
       onStatus: ({ status }) => {
         if (this.snapshot.state === 'refused') return;
