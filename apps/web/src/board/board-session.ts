@@ -1,5 +1,5 @@
 import { HocuspocusProvider, WebSocketStatus } from '@hocuspocus/provider';
-import { type PresenceUser, WS_PATHS } from '@mirro/shared';
+import { createUndoManager, type PresenceUser, WS_PATHS } from '@mirro/shared';
 import * as Y from 'yjs';
 import { webSocketUrl } from '../lib/server-url';
 
@@ -30,6 +30,12 @@ export interface Participant {
 export class BoardSession {
   readonly doc = new Y.Doc();
   readonly provider: HocuspocusProvider;
+  /**
+   * The origin of every change this person makes in this tab (section 4: explicit origins). Undo tracks only this
+   * origin, so it never undoes anyone else's work (section 7).
+   */
+  readonly localOrigin = Object.freeze({ source: 'local-user' as const });
+  readonly undo = createUndoManager(this.doc, this.localOrigin);
   private snapshot: SessionSnapshot = { state: 'connecting', readOnly: undefined };
   private participants: Participant[] = [];
   private hasBeenLive = false;
@@ -86,6 +92,7 @@ export class BoardSession {
     window.removeEventListener('online', this.onNetworkChange);
     window.removeEventListener('offline', this.onNetworkChange);
     this.provider.awareness?.off('change', this.onAwarenessChange);
+    this.undo.destroy();
     this.provider.destroy();
     this.doc.destroy();
   }

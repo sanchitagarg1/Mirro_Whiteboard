@@ -17,7 +17,8 @@
     "rbush": "^4.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "yjs": "^13.6.33"
+    "yjs": "^13.6.33",
+    "zustand": "^5.1.1"
   },
   "devDependencies": {
     "@types/qrcode": "^1.5.6",

@@ -1,7 +1,11 @@
 import {
   type BoardObject,
+  type Bounds,
+  type Box,
+  boxBounds,
   buildDisplayItem,
   comparePaintOrder,
+  containsBounds,
   type DisplayItem,
   getObject,
   getObjects,
@@ -10,6 +14,7 @@ import {
   type Point,
   type PresenceUser,
   type Theme,
+  topmostHit,
   unionBounds,
 } from '@mirro/shared';
 import RBush from 'rbush';
@@ -39,6 +44,27 @@ interface IndexEntry {
 
 const CURSOR_SEND_MS = 50; // at most 20 cursor updates per second
 const GRID_SPACING = 32;
+
+/** What an in-progress drag looks like before it is committed (drags commit at most 20 times a second). */
+export type Preview =
+  | { kind: 'move'; ids: ReadonlySet<string>; dx: number; dy: number }
+  | { kind: 'resize'; id: string; box: Box }
+  | null;
+
+/** The editor (selection, tools) plugs in here; the view keeps rendering and navigation. */
+export interface InputHandler {
+  /** Return true to take the pointer (it is then captured until pointerup). */
+  pointerDown(event: PointerEvent, world: Point): boolean;
+  pointerMove(event: PointerEvent, world: Point): void;
+  pointerUp(event: PointerEvent, world: Point): void;
+  doubleClick(event: MouseEvent, world: Point): void;
+  /** A second finger arrived: abandon the one-finger gesture (it becomes a pinch). */
+  cancelGesture(): void;
+  /** Return true when the key was handled. */
+  keyDown(event: KeyboardEvent): boolean;
+}
+
+export type OverlayPainter = (ctx: CanvasRenderingContext2D, camera: Camera) => void;
 
 /**
  * The board canvas (section 7). Framework-free: React only mounts it. Board objects and cursors live here, never in
@@ -77,6 +103,16 @@ export class CanvasView {
   private readonly cameraListeners = new Set<() => void>();
   private readonly countListeners = new Set<() => void>();
   private readonly cleanups: Array<() => void> = [];
+  private input: InputHandler | null = null;
+  private overlayPainter: OverlayPainter | null = null;
+  private preview: Preview = null;
+  private editingId: string | null = null;
+  /** Touch pointers currently down (screen positions), for two-finger pinch. */
+  private readonly touches = new Map<number, Point>();
+  private pinch: { distance: number; mid: Point } | null = null;
+  /** The pointer the editor took on pointerdown, if any. */
+  private editorPointer: number | null = null;
+  private readonly changeListeners = new Set<(ids: ReadonlySet<string>) => void>();
 
   constructor(
     private readonly host: HTMLElement,
@@ -122,8 +158,10 @@ export class CanvasView {
     this.listen(host, 'pointerup', this.onPointerUp);
     this.listen(host, 'pointercancel', this.onPointerUp);
     this.listen(host, 'pointerleave', () => this.sendCursor(null));
+    this.listen(host, 'dblclick', (event: MouseEvent) => this.input?.doubleClick(event, this.worldAt(event)));
     this.listen(host, 'keydown', this.onKeyDown);
     this.listen(host, 'keyup', this.onKeyUp);
+    this.listen(host, 'blur', () => delete host.dataset.pointerFocus);
     this.listen(window, 'blur', () => {
       this.spaceHeld = false;
       this.updateCursorStyle();
@@ -150,6 +188,140 @@ export class CanvasView {
   zoomToFit(): void {
     const bounds = unionBounds([...this.items.values()].map(itemBounds));
     this.setCamera(bounds ? fitBounds(bounds, this.viewport) : centeredOnOrigin(this.viewport));
+  }
+
+  // --- hooks for the editor -------------------------------------------------------------------------------------
+
+  setInputHandler(handler: InputHandler | null): void {
+    this.input = handler;
+  }
+
+  setOverlayPainter(painter: OverlayPainter | null): void {
+    this.overlayPainter = painter;
+    this.invalidate('overlay');
+  }
+
+  requestOverlay(): void {
+    this.invalidate('overlay');
+  }
+
+  /** Shows a drag or resize before it is committed, so it follows the pointer smoothly. */
+  setPreview(preview: Preview): void {
+    this.preview = preview;
+    this.invalidate('scene', 'overlay');
+  }
+
+  /** The object whose text is being edited in the textarea overlay: its canvas text is hidden meanwhile. */
+  setEditingId(id: string | null): void {
+    this.editingId = id;
+    this.invalidate('scene');
+  }
+
+  /** Called after each change to the board with the ids touched (after the view has updated). */
+  onObjectsChanged(listener: (ids: ReadonlySet<string>) => void): () => void {
+    this.changeListeners.add(listener);
+    return () => this.changeListeners.delete(listener);
+  }
+
+  getZoom(): number {
+    return this.camera.zoom;
+  }
+
+  getObject(id: string): BoardObject | undefined {
+    return this.objects.get(id);
+  }
+
+  getItem(id: string): DisplayItem | undefined {
+    return this.items.get(id);
+  }
+
+  objectIds(): string[] {
+    return [...this.objects.keys()];
+  }
+
+  /** The topmost object under a board point, with a tolerance of a few screen pixels. */
+  hitTest(world: Point, tolerancePx = 6): string | undefined {
+    const tolerance = tolerancePx / this.camera.zoom;
+    const near = this.tree
+      .search({
+        minX: world.x - tolerance,
+        minY: world.y - tolerance,
+        maxX: world.x + tolerance,
+        maxY: world.y + tolerance,
+      })
+      .map((entry) => this.items.get(entry.id))
+      .filter((item): item is DisplayItem => item !== undefined)
+      .sort(comparePaintOrder);
+    return topmostHit(near, world, tolerance)?.id;
+  }
+
+  /** Objects lying completely inside `bounds` (a selection box). */
+  objectsInside(bounds: Bounds): string[] {
+    return this.tree
+      .search(bounds)
+      .filter((entry) => containsBounds(bounds, entry))
+      .map((entry) => entry.id);
+  }
+
+  /** The innermost frame containing `point`, ignoring `excluded` (an object never goes into itself). */
+  frameAt(point: Point, excluded: ReadonlySet<string> = new Set()): string | null {
+    let best: Extract<DisplayItem, { kind: 'frame' }> | null = null;
+    for (const entry of this.tree.search({ minX: point.x, minY: point.y, maxX: point.x, maxY: point.y })) {
+      const item = this.items.get(entry.id);
+      if (item?.kind !== 'frame' || excluded.has(item.id)) continue;
+      const b = boxBounds(item);
+      if (point.x < b.minX || point.x > b.maxX || point.y < b.minY || point.y > b.maxY) continue;
+      if (!best || comparePaintOrder(best, item) < 0) best = item;
+    }
+    return best?.id ?? null;
+  }
+
+  /** The ids and everything nested inside them (frames carry their contents). */
+  withDescendants(ids: Iterable<string>): Set<string> {
+    const children = new Map<string, string[]>();
+    for (const object of this.objects.values()) {
+      if (object.parentId === null) continue;
+      const list = children.get(object.parentId) ?? [];
+      list.push(object.id);
+      children.set(object.parentId, list);
+    }
+    const result = new Set<string>();
+    const stack = [...ids];
+    while (stack.length > 0) {
+      const id = stack.pop() as string;
+      if (result.has(id)) continue;
+      result.add(id);
+      stack.push(...(children.get(id) ?? []));
+    }
+    return result;
+  }
+
+  /** An object's box in screen pixels relative to the canvas (for the text editor overlay). */
+  screenBoxOf(id: string): Box | undefined {
+    const item = this.items.get(id);
+    if (!item || item.kind === 'connector') return undefined;
+    const topLeft = toScreen(this.camera, { x: item.x, y: item.y });
+    return { x: topLeft.x, y: topLeft.y, w: item.w * this.camera.zoom, h: item.h * this.camera.zoom };
+  }
+
+  toWorldPoint(screen: Point): Point {
+    return toWorld(this.camera, screen);
+  }
+
+  worldAt(event: { clientX: number; clientY: number }): Point {
+    return toWorld(this.camera, this.pointerPosition(event));
+  }
+
+  focus(): void {
+    this.host.focus({ preventScroll: true });
+  }
+
+  hasFocus(): boolean {
+    return document.activeElement === this.host;
+  }
+
+  setCursorStyle(cursor: string): void {
+    if (!this.panning && !this.spaceHeld) this.host.style.cursor = cursor;
   }
 
   destroy(): void {
@@ -208,7 +380,8 @@ export class CanvasView {
       this.tree.insert(entry);
     }
     this.emit(this.countListeners);
-    this.invalidate('scene');
+    this.invalidate('scene', 'overlay');
+    for (const listener of this.changeListeners) listener(ids);
   }
 
   private trackAttachments(after: BoardObject | undefined, before: BoardObject | undefined): void {
@@ -253,7 +426,7 @@ export class CanvasView {
     this.frameRequested = false;
     const started = performance.now();
     if (this.dirty.has('scene')) this.paintScene();
-    if (this.dirty.has('overlay')) this.clear('overlay');
+    if (this.dirty.has('overlay')) this.paintOverlay();
     if (this.dirty.has('cursors')) this.paintCursors();
     this.dirty.clear();
     this.host.dataset.frameMs = (performance.now() - started).toFixed(2);
@@ -286,9 +459,42 @@ export class CanvasView {
       .filter((item): item is DisplayItem => item !== undefined)
       .sort(comparePaintOrder);
     const pc = { ctx, zoom, theme: this.theme, text: this.textCache };
-    for (const item of visible) paintItem(pc, item);
+    const move = this.preview?.kind === 'move' ? this.preview : null;
+    for (const item of visible) {
+      const shown = this.presented(item);
+      if (move?.ids.has(item.id)) {
+        ctx.save();
+        ctx.translate(move.dx, move.dy);
+        paintItem(pc, shown);
+        ctx.restore();
+      } else {
+        paintItem(pc, shown);
+      }
+    }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.host.dataset.rendered = String(visible.length);
+  }
+
+  /** An item as it should look right now: with an uncommitted resize applied, without text that is being edited. */
+  private presented(item: DisplayItem): DisplayItem {
+    let shown = item;
+    if (this.preview?.kind === 'resize' && this.preview.id === item.id && item.kind !== 'connector') {
+      shown = { ...shown, ...this.preview.box } as DisplayItem;
+    }
+    if (this.editingId === item.id) {
+      if (shown.kind === 'frame') shown = { ...shown, title: '' };
+      else shown = { ...shown, text: '' };
+    }
+    return shown;
+  }
+
+  private paintOverlay(): void {
+    const ctx = this.contexts.overlay;
+    this.clear('overlay');
+    if (!this.overlayPainter) return;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.overlayPainter(ctx, this.camera);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 
   /** A dot grid drawn with one pattern fill, cheap at any zoom. Dots thin out as you zoom out. */
@@ -405,33 +611,98 @@ export class CanvasView {
     }
   };
 
+  /**
+   * Pointer routing. Middle button or space + drag pans. Two fingers pinch-zoom and pan (and cancel whatever one
+   * finger had started). Everything else goes to the editor; if it declines (hand tool, an empty spot touched with
+   * one finger), the pointer pans the board.
+   */
   private onPointerDown = (event: PointerEvent) => {
-    if (event.button === 1 || (event.button === 0 && this.spaceHeld)) {
+    // Focus for the shortcuts, but no keyboard focus ring for a mouse or finger (it returns on Tab).
+    this.host.dataset.pointerFocus = '';
+    this.focus();
+    if (event.pointerType === 'touch') {
+      this.touches.set(event.pointerId, this.pointerPosition(event));
+      if (this.touches.size === 2) {
+        if (this.editorPointer !== null) this.input?.cancelGesture();
+        this.editorPointer = null;
+        this.panning = null;
+        this.pinch = this.pinchState();
+        return;
+      }
+      if (this.touches.size > 2) return;
+    }
+    const wantsPan = event.button === 1 || (event.button === 0 && this.spaceHeld);
+    if (!wantsPan && event.button === 0 && this.input?.pointerDown(event, this.worldAt(event))) {
+      this.capture(event.pointerId);
+      this.editorPointer = event.pointerId;
+      return;
+    }
+    if (event.button === 0 || event.button === 1) {
       event.preventDefault();
-      this.host.setPointerCapture(event.pointerId);
+      this.capture(event.pointerId);
       this.panning = { pointerId: event.pointerId, last: { x: event.clientX, y: event.clientY } };
       this.updateCursorStyle();
     }
   };
 
   private onPointerMove = (event: PointerEvent) => {
+    if (event.pointerType === 'touch' && this.touches.has(event.pointerId)) {
+      this.touches.set(event.pointerId, this.pointerPosition(event));
+      if (this.pinch) {
+        this.updatePinch();
+        return;
+      }
+    }
     if (this.panning && event.pointerId === this.panning.pointerId) {
       const dx = event.clientX - this.panning.last.x;
       const dy = event.clientY - this.panning.last.y;
       this.panning.last = { x: event.clientX, y: event.clientY };
       this.setCamera(panBy(this.camera, -dx, -dy));
+    } else if (this.editorPointer === null || this.editorPointer === event.pointerId) {
+      this.input?.pointerMove(event, this.worldAt(event)); // also hover, with no button pressed
     }
     if (event.pointerType !== 'touch') this.sendCursor(toWorld(this.camera, this.pointerPosition(event)));
   };
 
   private onPointerUp = (event: PointerEvent) => {
+    this.touches.delete(event.pointerId);
+    if (this.touches.size < 2) this.pinch = null;
     if (this.panning?.pointerId === event.pointerId) {
       this.panning = null;
       this.updateCursorStyle();
     }
+    if (this.editorPointer === event.pointerId) {
+      this.editorPointer = null;
+      this.input?.pointerUp(event, this.worldAt(event));
+    }
   };
 
+  private pinchState(): { distance: number; mid: Point } | null {
+    const [a, b] = [...this.touches.values()];
+    if (!a || !b) return null;
+    return { distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+  }
+
+  /** Two-finger pinch: zoom by the change in finger distance around their midpoint, and pan as the midpoint moves. */
+  private updatePinch(): void {
+    const before = this.pinch;
+    const now = this.pinchState();
+    if (!before || !now) return;
+    const zoomed = zoomAt(this.camera, now.mid, now.distance / before.distance);
+    this.setCamera(panBy(zoomed, before.mid.x - now.mid.x, before.mid.y - now.mid.y));
+    this.pinch = now;
+  }
+
+  private capture(pointerId: number): void {
+    try {
+      this.host.setPointerCapture(pointerId);
+    } catch {
+      // synthetic or already-released pointers cannot be captured; the gesture still works
+    }
+  }
+
   private onKeyDown = (event: KeyboardEvent) => {
+    if (this.input?.keyDown(event)) return;
     if (event.code === 'Space' && !event.repeat) {
       event.preventDefault();
       this.spaceHeld = true;

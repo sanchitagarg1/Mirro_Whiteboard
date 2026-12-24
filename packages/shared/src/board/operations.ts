@@ -166,6 +166,31 @@ export function deleteObjects(doc: Y.Doc, ids: readonly string[], { origin }: Op
   }, origin);
 }
 
+/**
+ * Sets an object's box without moving anything else. Resizing a frame from its left or top edge changes its x or y,
+ * but that is not "moving the frame", so its contents stay where they are (unlike `updateObject`).
+ */
+export function resizeObject(
+  doc: Y.Doc,
+  id: string,
+  box: { x: number; y: number; w: number; h: number },
+  { origin }: OperationContext,
+): BoardObject {
+  return doc.transact(() => {
+    const map = objectMap(doc, id);
+    const current = map && readObject(id, map);
+    if (!map || !current) throw new OperationError('not_found', `object ${id} not found`);
+    for (const value of [box.x, box.y, box.w, box.h]) {
+      if (!Number.isFinite(value)) throw new OperationError('invalid_value', 'box values must be finite numbers');
+    }
+    if (current.type !== 'connector' && (box.w < 0 || box.h < 0)) {
+      throw new OperationError('invalid_value', `w and h must be 0 or more for a ${current.type}`);
+    }
+    for (const key of ['x', 'y', 'w', 'h'] as const) if (box[key] !== current[key]) map.set(key, box[key]);
+    return readObject(id, map) as BoardObject;
+  }, origin);
+}
+
 export function deleteObject(doc: Y.Doc, id: string, context: OperationContext): boolean {
   return deleteObjects(doc, [id], context) > 0;
 }

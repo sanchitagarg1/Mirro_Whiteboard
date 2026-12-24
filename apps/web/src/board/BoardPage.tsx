@@ -91,7 +91,7 @@ function BoardView({ boardId, token, me }: { boardId: string; token: string; me:
 
       <main className="board-stage">
         <h1 className="visually-hidden">Board {boardId}</h1>
-        {session && <BoardCanvas session={session} canEdit={me.canEdit} />}
+        {session && <BoardCanvas session={session} canEdit={me.canEdit} userId={me.user.id} />}
       </main>
 
       <ul ref={listRef} className="visually-hidden" aria-label="Objects on this board" data-testid="board-objects" />

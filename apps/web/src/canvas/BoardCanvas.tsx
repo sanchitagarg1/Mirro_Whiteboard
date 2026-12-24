@@ -1,18 +1,41 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { BoardSession } from '../board/board-session';
+import { BoardEditor } from '../editor/board-editor';
+import { Toolbar } from '../editor/Toolbar';
+import { createUiStore, type UiStore } from '../editor/ui-store';
 import { CanvasView } from './canvas-view';
 
+interface Mounted {
+  view: CanvasView;
+  ui: UiStore;
+  editor: BoardEditor;
+}
+
 /** Mounts the framework-free CanvasView and adds the small amount of UI around it. */
-export function BoardCanvas({ session, canEdit }: { session: BoardSession; canEdit: boolean }) {
+export function BoardCanvas({
+  session,
+  canEdit,
+  userId,
+}: {
+  session: BoardSession;
+  canEdit: boolean;
+  userId: string | null;
+}) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState<CanvasView | null>(null);
+  const [mounted, setMounted] = useState<Mounted | null>(null);
 
   useEffect(() => {
     if (!hostRef.current) return;
-    const created = new CanvasView(hostRef.current, session);
-    setView(created);
-    return () => created.destroy();
-  }, [session]);
+    const view = new CanvasView(hostRef.current, session);
+    const ui = createUiStore();
+    const editor = new BoardEditor(view, session, ui, canEdit, userId);
+    setMounted({ view, ui, editor });
+    return () => {
+      editor.destroy();
+      view.destroy();
+      setMounted(null);
+    };
+  }, [session, canEdit, userId]);
 
   return (
     <div className="canvas-frame">
@@ -20,13 +43,22 @@ export function BoardCanvas({ session, canEdit }: { session: BoardSession; canEd
         ref={hostRef}
         className="canvas-host"
         role="application"
-        aria-label="Board canvas. Scroll to pan, Ctrl and scroll to zoom. The objects are listed for screen readers after it."
+        aria-label={
+          canEdit
+            ? 'Board canvas. Tools: V select, N sticky note, R rectangle, O ellipse, T text, C connector, F frame. Scroll to pan, Ctrl and scroll to zoom. Arrow keys move the selection. The objects are listed for screen readers after it.'
+            : 'Board canvas, view only. Scroll to pan, Ctrl and scroll to zoom. The objects are listed for screen readers after it.'
+        }
         // biome-ignore lint/a11y/noNoninteractiveTabindex: the canvas must take focus for keyboard pan and zoom
         tabIndex={0}
         data-testid="canvas"
       />
-      {view && <EmptyState view={view} canEdit={canEdit} />}
-      {view && <ZoomControls view={view} />}
+      {mounted && (
+        <>
+          <Toolbar editor={mounted.editor} ui={mounted.ui} session={session} canEdit={canEdit} />
+          <EmptyState view={mounted.view} canEdit={canEdit} />
+          <ZoomControls view={mounted.view} />
+        </>
+      )}
     </div>
   );
 }
@@ -76,8 +108,8 @@ function EmptyState({ view, canEdit }: { view: CanvasView; canEdit: boolean }) {
       <h2>This board is empty</h2>
       <p className="muted">
         {canEdit
-          ? 'Drawing tools arrive in the next build step. Objects added through the API appear here live.'
-          : 'Objects appear here as soon as someone adds them.'}
+          ? 'Pick a tool above, or press N and click to add a sticky note. Double-click anywhere adds one too.'
+          : 'You can view this board. Objects appear here as soon as someone adds them.'}
       </p>
     </div>
   );

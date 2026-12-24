@@ -1,9 +1,11 @@
 // Public surface of the board document model. The raw Yjs maps (objectsMap, metaMap, objectMap) are deliberately
 // not exported: section 4 requires every change to go through these typed operations.
+export * from './clipboard';
 export * from './colors';
 export * from './display-list';
 export { getObject, getObjects, getSchemaVersion, readObject, SCHEMA_VERSION } from './document';
 export * from './geometry';
+export * from './hit-test';
 export { observeObjects } from './observe';
 export {
   bringToFront,
@@ -17,11 +19,14 @@ export {
   OperationError,
   type OperationErrorCode,
   type Origin,
+  resizeObject,
   sendToBack,
   setText,
   updateObject,
 } from './operations';
+export * from './text-cursor';
 export * from './text-layout';
 export * from './types';
+export * from './undo';
 export * from './validation';
 export { compareByZ, isValidZ } from './z-order';
