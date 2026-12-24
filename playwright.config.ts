@@ -1,0 +1,42 @@
+import os from 'node:os';
+import path from 'node:path';
+import { defineConfig, devices } from '@playwright/test';
+
+// Browser tests (`npm run test:e2e`) against the real production build, with its own throwaway database and port,
+// so they never touch ./data or a server you are running.
+const port = Number(process.env.E2E_PORT ?? 4310);
+const dataDir = path.join(os.tmpdir(), `mirro-e2e-${Date.now()}`);
+
+// On Windows the installed Microsoft Edge is used: it is signed, so Smart App Control never blocks it, and nothing
+// needs downloading. CI (Linux) uses Playwright's own Chromium. PLAYWRIGHT_CHANNEL overrides either.
+const channel = process.env.PLAYWRIGHT_CHANNEL ?? (process.platform === 'win32' ? 'msedge' : undefined);
+
+export default defineConfig({
+  testDir: 'e2e',
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
+  fullyParallel: true,
+  retries: process.env.CI ? 1 : 0,
+  reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
+  use: {
+    baseURL: `http://127.0.0.1:${port}`,
+    trace: 'retain-on-failure',
+  },
+  projects: [{ name: 'desktop', use: { ...devices['Desktop Chrome'], ...(channel ? { channel } : {}) } }],
+  webServer: {
+    command: 'npm run build && node --enable-source-maps apps/server/dist/main.js',
+    url: `http://127.0.0.1:${port}/readyz`,
+    timeout: 180_000,
+    reuseExistingServer: false,
+    env: {
+      NODE_ENV: 'production',
+      LOG_FORMAT: 'json',
+      LOG_LEVEL: 'warn',
+      PORT: String(port),
+      PGLITE_DIR: dataDir,
+      EVAL_MODE: 'true',
+      DATABASE_URL: process.env.TEST_DATABASE_URL ?? '',
+    },
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 10_000 },
+  },
+});

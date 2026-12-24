@@ -1,0 +1,103 @@
+import { WS_PATHS } from '@mirro/shared';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { api } from '../lib/api';
+import { EchoConnection, type EchoStatus } from '../lib/echo-connection';
+import { webSocketUrl } from '../lib/server-url';
+
+/** The start page. Accounts and board lists arrive in P3; until then boards are opened through links. */
+export function HomePage() {
+  const [evalMode, setEvalMode] = useState<boolean | null>(null);
+  useEffect(() => {
+    api<{ evalMode: boolean }>('/api/config')
+      .then((config) => setEvalMode(config.evalMode))
+      .catch(() => setEvalMode(false));
+  }, []);
+
+  return (
+    <main className="shell">
+      <h1>Mirro</h1>
+      <p>A realtime whiteboard with an AI facilitator.</p>
+      {evalMode && (
+        <p>
+          <a className="button primary" href="/test">
+            Create a test board
+          </a>
+        </p>
+      )}
+      <p className="muted">
+        Boards open through links that carry an access token. Sign-in and your own boards arrive in a later phase.
+      </p>
+      <ConnectionCard />
+    </main>
+  );
+}
+
+/** Live connection check (P0): useful on a phone or through the tunnel to see that WebSockets get through. */
+function ConnectionCard() {
+  const [connection] = useState(() => new EchoConnection(webSocketUrl(WS_PATHS.echo)));
+  const status = useSyncExternalStore(connection.subscribe, connection.getStatus);
+
+  useEffect(() => {
+    connection.start();
+    const onOnline = () => connection.retryNow();
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      connection.stop();
+    };
+  }, [connection]);
+
+  return (
+    <section className="card" aria-labelledby="connection-heading">
+      <h2 id="connection-heading">Connection to this server</h2>
+      <dl className="facts">
+        <dt>Live socket</dt>
+        <dd>
+          <StatusPill status={status} />
+        </dd>
+        <dt>Address</dt>
+        <dd>
+          <code>{window.location.host}</code>
+        </dd>
+        <dt>Transport</dt>
+        <dd>
+          <code>{webSocketUrl(WS_PATHS.echo).split(':')[0]}</code>{' '}
+          {window.location.protocol === 'https:' ? '(encrypted)' : '(not encrypted)'}
+        </dd>
+        <dt>Secure context</dt>
+        <dd>
+          {window.isSecureContext ? 'yes' : 'no (plain http on a network address; some browser features are off)'}
+        </dd>
+      </dl>
+    </section>
+  );
+}
+
+function StatusPill({ status }: { status: EchoStatus }) {
+  switch (status.state) {
+    case 'open':
+      return (
+        <span className="pill pill-live" role="status">
+          Connected{status.latencyMs === null ? '' : ` · ${status.latencyMs} ms round trip`}
+        </span>
+      );
+    case 'connecting':
+      return (
+        <span className="pill pill-connecting" role="status">
+          Connecting{status.attempt > 1 ? ` (attempt ${status.attempt})` : ''}…
+        </span>
+      );
+    case 'waiting':
+      return (
+        <span className="pill pill-offline" role="status">
+          Disconnected · retrying in {Math.round(status.retryInMs / 1000)} s
+        </span>
+      );
+    case 'stopped':
+      return (
+        <span className="pill" role="status">
+          Not started
+        </span>
+      );
+  }
+}

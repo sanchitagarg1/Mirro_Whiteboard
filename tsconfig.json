@@ -4,5 +4,5 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["vitest.config.ts", "vitest.int.config.ts", "scripts/smoke.ts"]
+  "include": ["vitest.config.ts", "vitest.int.config.ts", "scripts/smoke.ts", "playwright.config.ts", "e2e"]
 }

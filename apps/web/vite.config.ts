@@ -12,6 +12,16 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react()],
+    build: {
+      rollupOptions: {
+        onwarn(warning, warn) {
+          // Zod's sources contain /* @__PURE__ */ comments in places Rollup cannot use; Rollup drops them and says so
+          // on every build. Harmless, and not ours: silence only that warning, only for dependencies.
+          if (warning.code === 'INVALID_ANNOTATION' && warning.id?.includes('node_modules')) return;
+          warn(warning);
+        },
+      },
+    },
     server: {
       // In development the page comes from Vite (port 5173) and everything else is forwarded to the server, so the
       // browser still sees a single origin, exactly as in production where port 4000 serves it all.

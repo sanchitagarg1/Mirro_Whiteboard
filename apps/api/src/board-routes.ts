@@ -57,6 +57,18 @@ export async function boardRoutes(app: FastifyInstance, { database, sync }: Boar
     return false;
   }
 
+  /** Who am I on this board? The web app shows the name, colour and role, and switches to read-only for viewers. */
+  app.get<{ Params: BoardParams }>('/api/boards/:boardId/me', async (request, reply) => {
+    const access = await authenticateBoard(database, request, reply, request.params.boardId);
+    if (!access) return reply;
+    return {
+      user: { id: access.userId, name: access.name, color: access.color },
+      role: access.role,
+      canEdit: can(access.role, 'board.edit'),
+      canComment: can(access.role, 'comment.write'),
+    };
+  });
+
   app.get<{ Params: BoardParams }>('/api/boards/:boardId/objects', async (request, reply) => {
     const { boardId } = request.params;
     const access = await authenticateBoard(database, request, reply, boardId);

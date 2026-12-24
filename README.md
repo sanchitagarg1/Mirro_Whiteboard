@@ -27,14 +27,15 @@ worker share.
 
 ### Try it
 
-1. `npm start`, then open http://localhost:4000. The page should show **Live socket: Connected** with a round trip.
-2. On a phone on the same Wi-Fi, open the `http://192.168.x.x:4000` address that `npm start` prints. If Windows asks
-   whether Node.js may accept connections, allow **Private networks**.
-3. In a second terminal, `npm run share`. Open the printed `https://....trycloudflare.com` link (or scan the QR code)
-   on a phone **on mobile data**. It should show **Connected** and transport `wss (encrypted)`.
-4. Stop the server with Ctrl+C: the page shows "Disconnected · retrying in 1 s" and reconnects by itself when you
-   start it again.
-5. `npm run smoke -- <the share link>` runs the same checks from this computer.
+1. `npm start`, then open http://localhost:4000 and click **Create a test board** (or go to `/test`).
+2. Click **Create a 4-user test board**. Each role gets an **Open in new tab** button, a **Copy link** button and a
+   QR code. Open the owner and the viewer in two tabs: each tab is a different person, both show **Live**, each sees
+   the other's avatar, and the viewer's tab says **Read-only**. The token disappears from the address bar.
+3. On a phone on the same Wi-Fi, open the `http://192.168.x.x:4000` address that `npm start` prints, or scan a
+   role's QR code. If Windows asks whether Node.js may accept connections, allow **Private networks**.
+4. In a second terminal, `npm run share`, then open `https://….trycloudflare.com/test` and create a board there: its
+   links and QR codes then work from any device on any network.
+5. `npm run smoke -- <the share link>` runs the full set of checks from this computer.
 
 Anyone with the share link can open Mirro while `npm run share` runs; Ctrl+C stops it. Quick tunnels have no
 uptime guarantee and allow at most 200 requests in flight; if the link stops working, run `npm run share` again.

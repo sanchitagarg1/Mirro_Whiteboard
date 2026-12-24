@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { boardRoutes, evalRoutes } from '@mirro/api';
+import { boardRoutes, evalRoutes, metaRoutes } from '@mirro/api';
 import type { Database } from '@mirro/db';
 import type { Logger } from '@mirro/runtime';
 import type { SyncServer } from '@mirro/sync';
@@ -69,6 +69,7 @@ export function buildApp({ config, logger, database, state, sync }: AppDeps) {
   });
 
   registerInternalRoutes(app, config.internalSecret);
+  app.register(metaRoutes, { evalMode: config.evalMode });
   app.register(evalRoutes, { database, enabled: config.evalMode });
   if (sync) app.register(boardRoutes, { database, sync });
 

@@ -3,3 +3,4 @@ export { authenticateBoard } from './board-access';
 export { type BoardRoutesOptions, boardRoutes } from './board-routes';
 export { type ErrorCode, sendError } from './errors';
 export { type EvalRoutesOptions, evalRoutes } from './eval-routes';
+export { type MetaRoutesOptions, metaRoutes } from './meta-routes';

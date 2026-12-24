@@ -1,11 +1,16 @@
+/* Design tokens. Calm, warm neutrals with one green accent (section 7: calm, distinctive, no purple gradients). */
 :root {
   --bg: #f7f6f2;
   --surface: #ffffff;
+  --surface-2: #efeee8;
   --text: #1d2321;
   --muted: #5c6662;
   --border: #dcdad3;
   --accent: #1f7a5c;
+  --accent-text: #ffffff;
   --danger: #b3261e;
+  --warn: #9a5b00;
+  --focus: #1f7a5c;
   color-scheme: light;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   line-height: 1.5;
@@ -15,11 +20,15 @@
   :root {
     --bg: #151918;
     --surface: #1e2321;
+    --surface-2: #262c2a;
     --text: #e7ebe9;
     --muted: #9aa5a0;
     --border: #2f3633;
     --accent: #5cc39d;
+    --accent-text: #0e1513;
     --danger: #f2b8b5;
+    --warn: #f0c27a;
+    --focus: #8fe0bf;
     color-scheme: dark;
   }
 }
@@ -34,45 +43,67 @@ body {
   color: var(--text);
 }
 
-.shell {
-  max-width: 40rem;
-  margin: 0 auto;
-  padding: 3rem 1rem;
+a {
+  color: var(--accent);
+}
+
+/* Visible keyboard focus everywhere (section 7). */
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+code {
+  font-family: ui-monospace, "Cascadia Code", Menlo, monospace;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
 }
 
 h1 {
   margin: 0 0 0.5rem;
-  color: var(--accent);
   letter-spacing: -0.02em;
+}
+
+h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
 }
 
 .muted {
   color: var(--muted);
 }
 
-.roles {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
+.error {
+  color: var(--danger);
+}
+
+/* Present for screen readers and DOM-based tests, invisible on screen (section 7). */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
   padding: 0;
-  list-style: none;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
-.roles li {
-  padding: 0.25rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
+/* --- page layout ------------------------------------------------------------------------------------------ */
+
+.shell {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 3rem 1rem;
 }
 
-code {
-  font-family: ui-monospace, "Cascadia Code", Menlo, monospace;
-  font-size: 0.9em;
+.shell.wide {
+  max-width: 64rem;
 }
 
-h2 {
-  margin: 0 0 0.75rem;
-  font-size: 1rem;
+.shell > h1 {
+  color: var(--accent);
 }
 
 .card {
@@ -99,24 +130,197 @@ h2 {
   overflow-wrap: anywhere;
 }
 
+/* --- controls --------------------------------------------------------------------------------------------- */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.5rem;
+  padding: 0.4rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button:hover {
+  background: var(--surface-2);
+}
+
+.button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.button.primary:hover {
+  filter: brightness(1.05);
+}
+
+.button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .pill {
   display: inline-block;
   padding: 0.1rem 0.6rem;
-  border-radius: 999px;
   border: 1px solid var(--border);
-  font-size: 0.9em;
+  border-radius: 999px;
+  font-size: 0.85em;
+  white-space: nowrap;
 }
 
-.pill-ok {
+.pill-live {
   border-color: var(--accent);
   color: var(--accent);
 }
 
-.pill-wait {
+.pill-connecting,
+.pill-reconnecting {
   color: var(--muted);
 }
 
-.pill-bad {
+.pill-offline {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.pill-refused {
   border-color: var(--danger);
   color: var(--danger);
+}
+
+.badge {
+  padding: 0.1rem 0.5rem;
+  border-radius: 0.4rem;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.85em;
+}
+
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-shadow: 0 1px 1px rgb(0 0 0 / 0.3);
+}
+
+/* --- test page -------------------------------------------------------------------------------------------- */
+
+.role-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 1rem;
+}
+
+.role-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.role-card p {
+  margin: 0;
+  min-height: 3em;
+}
+
+.role-card .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.role-card .link {
+  width: 100%;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  background: var(--bg);
+  color: var(--muted);
+  font:
+    0.75rem ui-monospace,
+    monospace;
+}
+
+.role-card .qr {
+  align-self: center;
+  padding: 0.25rem;
+  border-radius: 0.5rem;
+  background: #ffffff; /* QR codes need a light background to scan, also in dark mode */
+}
+
+/* --- board ------------------------------------------------------------------------------------------------ */
+
+.board-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+
+.board-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.board-bar .brand {
+  color: var(--accent);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.board-bar .spacer {
+  flex: 1;
+}
+
+.board-bar .you {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.here-now {
+  display: inline-flex;
+}
+
+.board-stage {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 2rem 1rem;
+}
+
+.empty-state {
+  max-width: 32rem;
+  padding: 1.5rem;
+  border: 1px dashed var(--border);
+  border-radius: 1rem;
+  background: var(--surface);
+  text-align: center;
+}
+
+ul.here-now {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.here-now li + li {
+  margin-left: -0.4rem;
 }

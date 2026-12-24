@@ -426,3 +426,28 @@ describe('eval boards expire after 7 days', () => {
     expect((await call('GET', objectsPath(fresh.board_id), { token: fresh.owner_token })).status).toBe(200);
   });
 });
+
+describe('endpoints for the web app', () => {
+  it('GET /api/config says whether eval mode is on, without a token', async () => {
+    expect(await call('GET', '/api/config')).toEqual({ status: 200, json: { evalMode: true } });
+  });
+
+  it('GET /api/boards/{id}/me returns who I am and what I may do', async () => {
+    const session = await newSession();
+    const me = (token: string) => call('GET', `/api/boards/${session.board_id}/me`, { token });
+    expect((await me(session.editor_token)).json).toMatchObject({
+      user: { name: 'Eval editor', color: expect.stringMatching(/^#/) },
+      role: 'editor',
+      canEdit: true,
+      canComment: true,
+    });
+    expect((await me(session.commenter_token)).json).toMatchObject({
+      role: 'commenter',
+      canEdit: false,
+      canComment: true,
+    });
+    expect((await me(session.viewer_token)).json).toMatchObject({ role: 'viewer', canEdit: false, canComment: false });
+    expect((await call('GET', `/api/boards/${session.board_id}/me`)).status).toBe(401);
+    expect((await call('GET', '/api/boards/nope/me', { token: session.owner_token })).status).toBe(404);
+  });
+});

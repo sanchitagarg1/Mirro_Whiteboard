@@ -27,6 +27,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:int": "vitest run --config vitest.int.config.ts",
+    "test:e2e": "playwright test",
     "db:generate": "npm run db:generate -w @mirro/db",
     "secrets:scan": "node scripts/gitleaks.mjs git --redact --verbose --no-banner",
     "secrets:scan:staged": "node scripts/gitleaks.mjs git --pre-commit --staged --redact --verbose --no-banner"
@@ -35,6 +36,7 @@
     "@biomejs/biome": "2.6.5",
     "@hocuspocus/provider": "^4.11.0",
     "@mirro/shared": "*",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^22.20.8",
     "cloudflared": "^0.9.0",
     "concurrently": "^10.1.0",
