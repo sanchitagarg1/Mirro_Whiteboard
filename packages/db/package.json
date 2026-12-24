@@ -1,0 +1,23 @@
+{
+  "name": "@mirro/db",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Database layer: Drizzle schema, migrations, and one client for PGlite (local) or Postgres (DATABASE_URL)",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1",
+    "drizzle-kit": "^0.31.11"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "drizzle-orm": "^0.45.4",
+    "pg": "^8.23.1"
+  }
+}

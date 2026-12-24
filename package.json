@@ -20,7 +20,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "secrets:scan": "node scripts/gitleaks.mjs git --redact --verbose --no-banner",
-    "secrets:scan:staged": "node scripts/gitleaks.mjs git --pre-commit --staged --redact --verbose --no-banner"
+    "secrets:scan:staged": "node scripts/gitleaks.mjs git --pre-commit --staged --redact --verbose --no-banner",
+    "db:generate": "npm run db:generate -w @mirro/db",
+    "dev:server": "tsx watch --clear-screen=false apps/server/src/main.ts",
+    "test:int": "vitest run --config vitest.int.config.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.5",

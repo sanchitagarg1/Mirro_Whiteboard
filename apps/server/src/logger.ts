@@ -1,0 +1,60 @@
+import { type DestinationStream, type Logger, type LoggerOptions, pino } from 'pino';
+import type { Config } from './config';
+
+/**
+ * Tokens can arrive in the URL (`/board/{id}?token=...`, section 1), so request URLs are logged with the
+ * token value replaced. `#token=...` never reaches the server, so only query parameters need this.
+ */
+export function redactUrl(url: string): string {
+  return url.replace(/([?&](?:token|access_token)=)[^&#]*/gi, '$1[redacted]');
+}
+
+const REDACTED = '[redacted]';
+
+/**
+ * Structured JSON logs (pretty-printed in development). Redaction runs on the final log line and is inherited
+ * by child loggers, including the per-request loggers Fastify creates, so no code path can log these raw.
+ */
+export function loggerOptions(config: Pick<Config, 'logLevel'>, name: string): LoggerOptions {
+  return {
+    name,
+    level: config.logLevel,
+    timestamp: pino.stdTimeFunctions.isoTime,
+    redact: {
+      paths: [
+        'req.url',
+        'req.headers.authorization',
+        'req.headers.cookie',
+        'res.headers["set-cookie"]',
+        'headers.authorization',
+        'headers.cookie',
+        '*.token',
+        '*.password',
+      ],
+      censor: (value, path) =>
+        path[path.length - 1] === 'url' && typeof value === 'string' ? redactUrl(value) : REDACTED,
+    },
+  };
+}
+
+/**
+ * Creates the process logger. `destination` is for tests; normally logs go to stdout.
+ * pino-pretty is a dev dependency, loaded only when the pretty format is used.
+ */
+export async function createLogger(
+  config: Pick<Config, 'logLevel' | 'logFormat'>,
+  name: string,
+  destination?: DestinationStream,
+): Promise<Logger> {
+  const options = loggerOptions(config, name);
+  if (destination) return pino(options, destination);
+  if (config.logFormat === 'pretty') {
+    try {
+      const { default: pretty } = await import('pino-pretty');
+      return pino(options, pretty({ colorize: true, translateTime: 'SYS:HH:MM:ss.l', ignore: 'pid,hostname' }));
+    } catch {
+      // pino-pretty is not installed in production images; fall back to JSON instead of failing to start.
+    }
+  }
+  return pino(options);
+}

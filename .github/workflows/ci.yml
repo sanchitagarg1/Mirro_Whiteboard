@@ -35,3 +35,35 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  integration:
+    name: Integration tests (${{ matrix.database }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [pglite, postgres]
+    services:
+      # Same major version as the Postgres inside PGlite 0.6.4 (19.0). Only used by the postgres leg.
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_USER: mirro
+          POSTGRES_PASSWORD: mirro-ci-only
+          POSTGRES_DB: mirro_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mirro -d mirro_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      # Empty for the pglite leg: the tests then create throwaway PGlite databases in a temp folder.
+      TEST_DATABASE_URL: ${{ matrix.database == 'postgres' && 'postgres://mirro:mirro-ci-only@localhost:5432/mirro_test' || '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:int
