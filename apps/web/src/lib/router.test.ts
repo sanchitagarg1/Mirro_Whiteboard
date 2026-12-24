@@ -9,6 +9,8 @@ describe('matchRoute', () => {
     ['/test/', { name: 'test' }],
     ['/login', { name: 'login' }],
     ['/signup/', { name: 'signup' }],
+    ['/w/abc_123', { name: 'workspace', workspaceId: 'abc_123' }],
+    ['/w/', { name: 'not-found' }],
     ['/board/abc_DEF-123', { name: 'board', boardId: 'abc_DEF-123' }],
     ['/board/abc/', { name: 'board', boardId: 'abc' }],
     ['/board/', { name: 'not-found' }],

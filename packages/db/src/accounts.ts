@@ -2,7 +2,7 @@ import { colorForUser, newId } from '@mirro/shared';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { Db } from './client';
 import { dummyPasswordHash, hashPassword, verifyPassword } from './passwords';
-import { accessTokens, users } from './schema';
+import { accessTokens, users, workspaceMembers, workspaces } from './schema';
 import { hashToken, newToken } from './tokens';
 
 /** A signed-in person as the API shows them. Never includes the password hash. */
@@ -28,6 +28,7 @@ export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
+/** Creates an account and its personal workspace ("Ana's workspace"), in one transaction. */
 export async function createAccount(
   db: Db,
   input: { email: string; password: string; name: string },
@@ -35,8 +36,14 @@ export async function createAccount(
   const id = newId();
   const user = { id, name: input.name.trim(), email: normalizeEmail(input.email), color: colorForUser(id) };
   const passwordHash = await hashPassword(input.password);
+  const firstName = user.name.split(/\s+/)[0] ?? user.name;
+  const workspaceId = newId();
   try {
-    await db.insert(users).values({ ...user, kind: 'account', passwordHash });
+    await db.transaction(async (tx) => {
+      await tx.insert(users).values({ ...user, kind: 'account', passwordHash });
+      await tx.insert(workspaces).values({ id: workspaceId, name: `${firstName}'s workspace` });
+      await tx.insert(workspaceMembers).values({ workspaceId, userId: id, role: 'owner' });
+    });
   } catch (error) {
     if (isUniqueViolation(error)) throw new EmailTakenError();
     throw error;

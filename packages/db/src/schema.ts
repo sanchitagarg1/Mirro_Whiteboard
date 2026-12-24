@@ -1,4 +1,4 @@
-import { ROLES } from '@mirro/shared';
+import { ROLES, WORKSPACE_ACCESS, WORKSPACE_ROLES } from '@mirro/shared';
 import {
   bigint,
   boolean,
@@ -22,15 +22,30 @@ const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
-/** One row per board. Workspaces and owners are added in P3. */
-export const boards = pgTable('boards', {
+/** A team's space (P3): members, and the boards they share. Every account gets a personal one at sign-up. */
+export const workspaces = pgTable('workspaces', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
-  /** Created by POST /api/eval/session (section 1). Deleted with everything it owns after `expiresAt`. */
-  isEval: boolean('is_eval').notNull().default(false),
-  expiresAt: timestamp('expires_at', { withTimezone: true }),
   createdAt: createdAt(),
 });
+
+/** One row per board. Eval boards (section 1) belong to no workspace. */
+export const boards = pgTable(
+  'boards',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    /** Created by POST /api/eval/session (section 1). Deleted with everything it owns after `expiresAt`. */
+    isEval: boolean('is_eval').notNull().default(false),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    workspaceId: text('workspace_id').references(() => workspaces.id, { onDelete: 'cascade' }),
+    /** What every member of the workspace may do on this board (see `roleFromWorkspace` in shared). */
+    workspaceAccess: text('workspace_access', { enum: WORKSPACE_ACCESS }).notNull().default('editor'),
+    createdBy: text('created_by'),
+    createdAt: createdAt(),
+  },
+  (table) => [index('boards_workspace_id_idx').on(table.workspaceId)],
+);
 
 /**
  * People: eval users (section 1), accounts (email and password) and guests who join a share link by name (P3).
@@ -52,7 +67,10 @@ export const users = pgTable(
   (table) => [uniqueIndex('users_email_idx').on(table.email)],
 );
 
-/** Who can do what on a board. The role is read on every connection, so a change applies on the next reconnect. */
+/**
+ * People added to a board directly, with their role. A person's role on a board is the higher of this and what their
+ * workspace membership gives. Read on every connection; a change also updates or closes their live sockets.
+ */
 export const boardMembers = pgTable(
   'board_members',
   {
@@ -68,6 +86,25 @@ export const boardMembers = pgTable(
   (table) => [
     primaryKey({ columns: [table.boardId, table.userId] }),
     index('board_members_user_id_idx').on(table.userId),
+  ],
+);
+
+/** Members of a workspace. A workspace always keeps at least one owner. */
+export const workspaceMembers = pgTable(
+  'workspace_members',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role', { enum: WORKSPACE_ROLES }).notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.userId] }),
+    index('workspace_members_user_id_idx').on(table.userId),
   ],
 );
 

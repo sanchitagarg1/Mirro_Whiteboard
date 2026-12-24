@@ -658,3 +658,167 @@ ul.here-now {
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+
+/* Workspaces, boards and sharing (P3) */
+.tile-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.tile-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: stretch;
+}
+
+.tile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: var(--bg);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.tile:hover {
+  border-color: var(--accent);
+}
+
+.tile-row .tile {
+  flex: 1;
+}
+
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: flex-end;
+}
+
+.inline-form label {
+  display: grid;
+  flex: 1 1 14rem;
+  gap: 0.3rem;
+  font-weight: 500;
+}
+
+.inline-form input,
+.inline-form select,
+.member-list select,
+.field-row select,
+.board-title-form input {
+  min-height: 2.4rem;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-weight: 400;
+}
+
+.button.subtle {
+  border-color: transparent;
+  background: transparent;
+}
+
+.button.subtle:hover {
+  background: var(--surface-2);
+}
+
+.button.compact {
+  min-height: 2rem;
+  padding: 0.2rem 0.8rem;
+}
+
+.title-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.title-form {
+  margin: 0 0 1rem;
+}
+
+.member-list {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.member-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.member-name {
+  display: grid;
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.member-email {
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.board-title.as-text {
+  padding: 0.1rem 0.4rem;
+  border: 1px solid transparent;
+  border-radius: 0.4rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: text;
+}
+
+.board-title.as-text:hover {
+  border-color: var(--border);
+}
+
+.dialog {
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 0.9rem;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 10px 40px rgb(0 0 0 / 0.25);
+}
+
+.dialog::backdrop {
+  background: rgb(0 0 0 / 0.35);
+}
+
+.dialog h3 {
+  margin: 1.25rem 0 0.5rem;
+  font-size: 0.95rem;
+}
+
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.field-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  justify-content: space-between;
+}

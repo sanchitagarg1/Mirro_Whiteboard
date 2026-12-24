@@ -39,6 +39,15 @@ export interface Me {
   role: 'owner' | 'editor' | 'commenter' | 'viewer';
   canEdit: boolean;
   canComment: boolean;
+  /** Owners: members, workspace access, share links. */
+  canManage: boolean;
+  board: {
+    id: string;
+    name: string;
+    isEval: boolean;
+    workspace: { id: string; name: string | null } | null;
+    workspaceAccess: 'editor' | 'commenter' | 'viewer' | 'none';
+  } | null;
 }
 
 export interface EvalSession {

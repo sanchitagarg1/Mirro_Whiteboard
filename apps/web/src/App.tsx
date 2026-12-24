@@ -3,6 +3,7 @@ import { BoardPage } from './board/BoardPage';
 import { HomePage } from './home/HomePage';
 import { matchRoute, usePathname } from './lib/router';
 import { TestPage } from './test-page/TestPage';
+import { WorkspacePage } from './workspace/WorkspacePage';
 
 export function App() {
   const route = matchRoute(usePathname());
@@ -11,6 +12,8 @@ export function App() {
       return <HomePage />;
     case 'test':
       return <TestPage />;
+    case 'workspace':
+      return <WorkspacePage key={route.workspaceId} workspaceId={route.workspaceId} />;
     case 'login':
       return <AuthPage key="login" mode="login" />;
     case 'signup':

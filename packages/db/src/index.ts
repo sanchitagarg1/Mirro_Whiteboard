@@ -8,3 +8,4 @@ export * from './eval-session';
 export { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from './passwords';
 export * from './schema';
 export * from './tokens';
+export * from './workspaces';

@@ -1,4 +1,4 @@
-import { bearerToken } from '@mirro/db';
+import { bearerToken, readCookieHeader, SESSION_COOKIE } from '@mirro/db';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 /**
@@ -7,23 +7,10 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
  * HTTPS (section 3): over plain http on localhost or a LAN address a Secure cookie would never be sent back.
  * `request.protocol` honours X-Forwarded-Proto when trustProxy is on, so it is `https` behind the tunnel.
  */
-export const SESSION_COOKIE = 'mirro_session';
+export { SESSION_COOKIE };
 
 export function readCookie(request: FastifyRequest, name: string): string | undefined {
-  const header = request.headers.cookie;
-  if (!header) return undefined;
-  for (const part of header.split(';')) {
-    const at = part.indexOf('=');
-    if (at < 0) continue;
-    if (part.slice(0, at).trim() !== name) continue;
-    const value = part.slice(at + 1).trim();
-    try {
-      return decodeURIComponent(value);
-    } catch {
-      return undefined;
-    }
-  }
-  return undefined;
+  return readCookieHeader(request.headers.cookie, name);
 }
 
 export function sessionCookie(request: FastifyRequest, value: string, maxAgeSeconds: number): string {

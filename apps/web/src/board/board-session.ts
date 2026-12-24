@@ -1,5 +1,5 @@
 import { HocuspocusProvider, WebSocketStatus } from '@hocuspocus/provider';
-import { createUndoManager, type PresenceUser, WS_PATHS } from '@mirro/shared';
+import { ACCESS_CLOSE_REASONS, createUndoManager, type PresenceUser, WS_PATHS } from '@mirro/shared';
 import * as Y from 'yjs';
 import { webSocketUrl } from '../lib/server-url';
 
@@ -43,6 +43,7 @@ export class BoardSession {
   private hasBeenLive = false;
   private readonly listeners = new Set<() => void>();
   private readonly participantListeners = new Set<() => void>();
+  private readonly accessListeners = new Set<(change: 'closed' | 'updated') => void>();
 
   constructor(
     readonly boardId: string,
@@ -61,6 +62,24 @@ export class BoardSession {
       onSynced: () => {
         this.hasBeenLive = true;
         this.update({ state: 'live' });
+      },
+      // Section 5: the server closes this board's connection when our access changes, or tells us about a new role
+      // that keeps the same kind of access. The page then re-checks its role.
+      onClose: ({ event }) => {
+        if (event.reason === ACCESS_CLOSE_REASONS.changed || event.reason === ACCESS_CLOSE_REASONS.revoked) {
+          for (const listener of this.accessListeners) listener('closed');
+        }
+      },
+      onStateless: ({ payload }) => {
+        let message: unknown;
+        try {
+          message = JSON.parse(payload);
+        } catch {
+          return;
+        }
+        if ((message as { type?: unknown })?.type === ACCESS_CLOSE_REASONS.changed) {
+          for (const listener of this.accessListeners) listener('updated');
+        }
       },
       onUnsyncedChanges: ({ number }) => {
         if (number !== this.snapshot.unsynced) this.update({ unsynced: number });
@@ -87,6 +106,12 @@ export class BoardSession {
   };
 
   getParticipants = (): Participant[] => this.participants;
+
+  /** Called when the server changed this person's access to the board ('closed': the connection was ended). */
+  onAccessChange(listener: (change: 'closed' | 'updated') => void): () => void {
+    this.accessListeners.add(listener);
+    return () => this.accessListeners.delete(listener);
+  }
 
   subscribeParticipants = (listener: () => void): (() => void) => {
     this.participantListeners.add(listener);

@@ -78,7 +78,7 @@ test('?token= works too, and is removed from the address bar', async ({ page, re
 test('a session token in a link is refused, and removed from the address bar anyway', async ({ page, request }) => {
   const session = await newSession(request);
   await page.goto(`/board/${session.board_id}#token=mss_this-looks-like-a-session-token-000`);
-  await expect(page.getByText('cannot be used in a link')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'This link cannot be used' })).toBeVisible();
   expect(page.url()).not.toContain('token');
 });
 

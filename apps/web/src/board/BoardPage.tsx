@@ -1,62 +1,118 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { COOKIE_SESSION_TOKEN } from '@mirro/shared';
+import { type FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { BoardCanvas } from '../canvas/BoardCanvas';
 import { ApiError, api, type Me } from '../lib/api';
+import { navigate } from '../lib/router';
 import { boardToken, forgetBoardToken, urlToken } from '../lib/url-token';
+import { updateBoard } from '../lib/workspaces';
 import { mountAccessibleList } from './accessible-list';
 import { BoardSession, type ConnectionState, type Participant } from './board-session';
+import { SharePanel } from './SharePanel';
 
 type Problem = { title: string; detail: string };
 
-/** `/board/{id}`: needs a token this tab received through a board link (or, from P3, a signed-in session). */
+/**
+ * `/board/{id}`. The tab's own link token wins (section 3: tabs opened from links are separate people); without one
+ * the board opens with the browser's sign-in, and someone signed out is sent to log in first.
+ */
 export function BoardPage({ boardId }: { boardId: string }) {
-  const [token] = useState(() => boardToken(boardId));
+  const [tabToken] = useState(() => boardToken(boardId));
   const [me, setMe] = useState<Me | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
+  /** Bumped to start a fresh connection and document (after the server ended ours because access changed). */
+  const [generation, setGeneration] = useState(0);
+
+  const loadMe = useCallback(async (): Promise<Me | null> => {
+    try {
+      return await api<Me>(`/api/boards/${boardId}/me`, { token: tabToken });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401 && tabToken) {
+        forgetBoardToken(boardId);
+        setProblem({
+          title: 'This link no longer works',
+          detail: 'Its token is invalid or has expired. Ask for a new link.',
+        });
+      } else if (error instanceof ApiError && error.status === 401 && urlToken.rejected) {
+        setProblem({
+          title: 'This link cannot be used',
+          detail:
+            'It carried a kind of token that is not allowed in links, so it was ignored. Sign in, or open a board link you were given.',
+        });
+      } else if (error instanceof ApiError && error.status === 401) {
+        navigate(`/login?next=${encodeURIComponent(`/board/${boardId}`)}`);
+      } else if (error instanceof ApiError && error.status === 404) {
+        setProblem({
+          title: 'Board not found',
+          detail: tabToken
+            ? 'It may have been deleted (test boards are removed after 7 days).'
+            : 'It does not exist, or you do not have access. Ask one of its owners to add you.',
+        });
+      } else {
+        setProblem({ title: 'Could not reach the server', detail: 'Check your connection and reload the page.' });
+      }
+      return null;
+    }
+  }, [boardId, tabToken]);
 
   useEffect(() => {
-    if (!token) return;
     let cancelled = false;
-    api<Me>(`/api/boards/${boardId}/me`, { token })
-      .then((result) => !cancelled && setMe(result))
-      .catch((error: unknown) => {
-        if (cancelled) return;
-        if (error instanceof ApiError && error.status === 401) {
-          forgetBoardToken(boardId);
-          setProblem({
-            title: 'This link no longer works',
-            detail: 'The token in it is invalid or has expired. Ask for a new link.',
-          });
-        } else if (error instanceof ApiError && error.status === 404) {
-          setProblem({
-            title: 'Board not found',
-            detail: 'It may have been deleted (test boards are removed after 7 days).',
-          });
-        } else {
-          setProblem({ title: 'Could not reach the server', detail: 'Check your connection and reload the page.' });
-        }
-      });
+    void loadMe().then((result) => !cancelled && result && setMe(result));
     return () => {
       cancelled = true;
     };
-  }, [boardId, token]);
+  }, [loadMe]);
 
-  if (!token) {
-    return (
-      <Message title="You need a link to open this board">
-        {urlToken.rejected
-          ? 'This link carried a kind of token that cannot be used in a link, so it was ignored.'
-          : 'Board links include an access token. Open the link you were given again, in this tab.'}{' '}
-        For testing, create a board with four ready-made users on the <a href="/test">test page</a>.
-      </Message>
-    );
-  }
+  /** The server changed our access (section 5): re-check, then carry on, reconnect fresh, or say it is gone. */
+  const onAccessChange = useCallback(
+    async (change: 'closed' | 'updated') => {
+      const next = await loadMe().catch(() => null);
+      if (!next) {
+        setMe(null);
+        setProblem({
+          title: 'You no longer have access to this board',
+          detail: 'One of its owners changed who can open it, or it was deleted.',
+        });
+        return;
+      }
+      setMe((previous) => {
+        if (change === 'closed' || previous?.canEdit !== next.canEdit) setGeneration((n) => n + 1);
+        return next;
+      });
+    },
+    [loadMe],
+  );
+
   if (problem) return <Message title={problem.title}>{problem.detail}</Message>;
-  if (!me) return <Message title="Opening the board…">Checking your access.</Message>;
-  return <BoardView boardId={boardId} token={token} me={me} />;
+  if (!me) {
+    return <Message title="Opening the board…">Checking your access.</Message>;
+  }
+  return (
+    <BoardView
+      key={generation}
+      boardId={boardId}
+      token={tabToken ?? COOKIE_SESSION_TOKEN}
+      me={me}
+      onMeChange={setMe}
+      onAccessChange={onAccessChange}
+    />
+  );
 }
 
-function BoardView({ boardId, token, me }: { boardId: string; token: string; me: Me }) {
+function BoardView({
+  boardId,
+  token,
+  me,
+  onMeChange,
+  onAccessChange,
+}: {
+  boardId: string;
+  token: string;
+  me: Me;
+  onMeChange: (me: Me) => void;
+  onAccessChange: (change: 'closed' | 'updated') => void;
+}) {
   const [session, setSession] = useState<BoardSession | null>(null);
+  const [sharing, setSharing] = useState(false);
   const listRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
@@ -65,10 +121,18 @@ function BoardView({ boardId, token, me }: { boardId: string; token: string; me:
     return () => created.destroy();
   }, [boardId, token]);
 
+  useEffect(() => session?.onAccessChange(onAccessChange), [session, onAccessChange]);
+
   useEffect(() => {
     if (!session || !listRef.current) return;
     return mountAccessibleList(session.doc, listRef.current);
   }, [session]);
+
+  const name = me.board?.name ?? `Board ${boardId.slice(0, 8)}`;
+  const rename = async (next: string) => {
+    await updateBoard(boardId, { name: next }).catch(() => undefined);
+    if (me.board) onMeChange({ ...me, board: { ...me.board, name: next } });
+  };
 
   return (
     <div className="board-page">
@@ -76,7 +140,7 @@ function BoardView({ boardId, token, me }: { boardId: string; token: string; me:
         <a className="brand" href="/">
           Mirro
         </a>
-        <span className="board-title">Board {boardId.slice(0, 8)}</span>
+        <BoardTitle name={name} canRename={me.canEdit && token === COOKIE_SESSION_TOKEN} onRename={rename} />
         <span className="spacer" />
         {session && <ConnectionBadge session={session} />}
         <span className="you" title="You">
@@ -87,15 +151,94 @@ function BoardView({ boardId, token, me }: { boardId: string; token: string; me:
         </span>
         {!me.canEdit && <span className="badge">Read-only</span>}
         {session && <Participants session={session} />}
+        {me.canManage && !me.board?.isEval && (
+          <button type="button" className="button primary compact" onClick={() => setSharing(true)}>
+            Share
+          </button>
+        )}
       </header>
 
       <main className="board-stage">
-        <h1 className="visually-hidden">Board {boardId}</h1>
+        <h1 className="visually-hidden">{name}</h1>
         {session && <BoardCanvas session={session} canEdit={me.canEdit} userId={me.user.id} />}
       </main>
 
       <ul ref={listRef} className="visually-hidden" aria-label="Objects on this board" data-testid="board-objects" />
+      {sharing && <SharePanel boardId={boardId} onClose={() => setSharing(false)} />}
     </div>
+  );
+}
+
+/** The board's name; editors rename it by clicking it. */
+function BoardTitle({
+  name,
+  canRename,
+  onRename,
+}: {
+  name: string;
+  canRename: boolean;
+  onRename: (name: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!canRename) return <span className="board-title">{name}</span>;
+  if (!editing) {
+    return (
+      <button type="button" className="board-title as-text" title="Rename the board" onClick={() => setEditing(true)}>
+        {name}
+      </button>
+    );
+  }
+  return (
+    <form
+      className="board-title-form"
+      onSubmit={(event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        const next = String(new FormData(event.currentTarget).get('name') ?? '').trim();
+        if (!next) return setError('Enter a name.');
+        onRename(next);
+        setEditing(false);
+      }}
+    >
+      <RenameInput
+        label="Board name"
+        defaultValue={name}
+        onCancel={() => setEditing(false)}
+        onBlur={(input) => input.form?.requestSubmit()}
+      />
+      {error && <span className="error">{error}</span>}
+    </form>
+  );
+}
+
+/** A name field that takes focus when it appears (the user just asked to rename); Escape cancels. */
+export function RenameInput({
+  label,
+  defaultValue,
+  onCancel,
+  onBlur,
+}: {
+  label: string;
+  defaultValue: string;
+  onCancel: () => void;
+  onBlur?: (input: HTMLInputElement) => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+  return (
+    <input
+      ref={ref}
+      name="name"
+      aria-label={label}
+      defaultValue={defaultValue}
+      required
+      maxLength={80}
+      onKeyDown={(event) => event.key === 'Escape' && onCancel()}
+      onBlur={(event) => onBlur?.(event.currentTarget)}
+    />
   );
 }
 

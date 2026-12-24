@@ -1,8 +1,24 @@
 import type { IncomingMessage } from 'node:http';
 import { Hocuspocus } from '@hocuspocus/server';
-import { appendBoardUpdate, type Database, loadBoardHistory, resolveBoardAccess } from '@mirro/db';
+import {
+  appendBoardUpdate,
+  type Database,
+  loadBoardHistory,
+  readCookieHeader,
+  resolveBoardAccess,
+  SESSION_COOKIE,
+} from '@mirro/db';
 import type { Logger } from '@mirro/runtime';
-import { canWriteDocument, getSchemaVersion, initBoard, type PresenceUser, type Role, WS_PATHS } from '@mirro/shared';
+import {
+  ACCESS_CLOSE_REASONS,
+  COOKIE_SESSION_TOKEN,
+  canWriteDocument,
+  getSchemaVersion,
+  initBoard,
+  type PresenceUser,
+  type Role,
+  WS_PATHS,
+} from '@mirro/shared';
 import type { RawData, WebSocket } from 'ws';
 import * as Y from 'yjs';
 import { createUpdateLog } from './update-log';
@@ -12,6 +28,8 @@ export interface SyncContext {
   user: PresenceUser;
   role: Role;
   boardId: string;
+  /** The token (or session cookie) the connection signed in with, kept in memory only, to re-check access later. */
+  credential?: string;
 }
 
 /** Same shape as the server's WebSocketRoute, declared here so this package does not depend on apps/server. */
@@ -73,9 +91,14 @@ export function createSyncServer({ database, logger, flushDelayMs }: SyncServerO
     name: 'mirro',
     quiet: true,
 
-    async onAuthenticate({ token, documentName, connectionConfig }) {
+    async onAuthenticate({ token, documentName, connectionConfig, requestHeaders }) {
       if (!BOARD_ID.test(documentName)) throw new SyncRefusal('board-not-found');
-      const result = await resolveBoardAccess(database.db, token, documentName);
+      // A signed-in browser cannot read its HttpOnly session cookie, so it sends a placeholder and the session comes
+      // from the cookie on the handshake (whose Origin was already checked).
+      const credential =
+        token === COOKIE_SESSION_TOKEN ? readCookieHeader(requestHeaders.get('cookie'), SESSION_COOKIE) : token;
+      if (!credential) throw new SyncRefusal('invalid-token');
+      const result = await resolveBoardAccess(database.db, credential, documentName);
       if (result.status !== 'ok') {
         log.info({ boardId: documentName, reason: result.status }, 'sync connection refused');
         throw new SyncRefusal(result.status === 'bad_token' ? 'invalid-token' : 'board-not-found');
@@ -86,6 +109,7 @@ export function createSyncServer({ database, logger, flushDelayMs }: SyncServerO
         user: { id: access.userId, name: access.name, color: access.color },
         role: access.role,
         boardId: access.boardId,
+        credential,
       };
       return context;
     },
@@ -218,6 +242,41 @@ export function createSyncServer({ database, logger, flushDelayMs }: SyncServerO
     },
     stored(boardId: string): Promise<void> {
       return updateLog.flushed(boardId);
+    },
+    /**
+     * Section 5: after a role change or a revoked link, every live connection on these boards is checked again (the
+     * role is also re-checked on every reconnect). Lost access, or a switch between writing and read-only: that
+     * connection is closed with a reason the client understands; it re-checks its role and reconnects with a fresh
+     * document, or shows that access is gone. Same kind of access, new role (editor to owner): the connection stays
+     * and the client is told, so no edit in flight is lost.
+     */
+    async revalidate(boardIds: Iterable<string>): Promise<void> {
+      for (const boardId of boardIds) {
+        const document = hocuspocus.documents.get(boardId);
+        if (!document) continue;
+        for (const connection of document.getConnections()) {
+          const context = connection.context as SyncContext | undefined;
+          if (!context?.credential) continue;
+          const result = await resolveBoardAccess(database.db, context.credential, boardId);
+          const role = result.status === 'ok' ? result.access.role : null;
+          if (role === context.role) continue;
+          if (!role || canWriteDocument(role) === connection.readOnly) {
+            const reason = role ? ACCESS_CLOSE_REASONS.changed : ACCESS_CLOSE_REASONS.revoked;
+            log.info(
+              { boardId, userId: context.user.id, from: context.role, to: role },
+              'access changed: connection closed',
+            );
+            connection.close({ code: 4403, reason });
+            continue;
+          }
+          log.info(
+            { boardId, userId: context.user.id, from: context.role, to: role },
+            'access changed: connection updated',
+          );
+          context.role = role;
+          connection.sendStateless(JSON.stringify({ type: ACCESS_CLOSE_REASONS.changed, role }));
+        }
+      }
     },
     /** A board was deleted (expired eval board): disconnect its clients and stop trying to store its updates. */
     forgetBoard(boardId: string): void {

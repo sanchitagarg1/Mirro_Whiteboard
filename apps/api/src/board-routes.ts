@@ -1,4 +1,4 @@
-import type { BoardAccess, Database } from '@mirro/db';
+import { type BoardAccess, type Database, getBoardInfo } from '@mirro/db';
 import {
   can,
   createObject,
@@ -61,11 +61,20 @@ export async function boardRoutes(app: FastifyInstance, { database, sync }: Boar
   app.get<{ Params: BoardParams }>('/api/boards/:boardId/me', async (request, reply) => {
     const access = await authenticateBoard(database, request, reply, request.params.boardId);
     if (!access) return reply;
+    const info = await getBoardInfo(database.db, access.boardId);
     return {
       user: { id: access.userId, name: access.name, color: access.color },
       role: access.role,
       canEdit: can(access.role, 'board.edit'),
       canComment: can(access.role, 'comment.write'),
+      canManage: can(access.role, 'board.members'),
+      board: info && {
+        id: info.id,
+        name: info.name,
+        isEval: info.isEval,
+        workspace: info.workspaceId ? { id: info.workspaceId, name: info.workspaceName } : null,
+        workspaceAccess: info.workspaceAccess,
+      },
     };
   });
 

@@ -4,6 +4,7 @@ import { logOut, useAccount } from '../lib/account';
 import { api } from '../lib/api';
 import { EchoConnection, type EchoStatus } from '../lib/echo-connection';
 import { webSocketUrl } from '../lib/server-url';
+import { Dashboard } from './Dashboard';
 
 /** The start page: sign-in state, test boards in eval mode, and a live connection check. Board lists come next. */
 export function HomePage() {
@@ -27,16 +28,18 @@ export function HomePage() {
         </p>
       )}
       {account.status === 'signed-in' && (
-        <section className="card" aria-labelledby="account-heading">
-          <h2 id="account-heading">Signed in</h2>
-          <p>
-            <strong>{account.user.name}</strong> <span className="muted">{account.user.email}</span>
-          </p>
-          <p className="muted">Your workspaces and boards arrive in the next build step.</p>
-          <button className="button" type="button" onClick={() => void logOut()}>
-            Log out
-          </button>
-        </section>
+        <>
+          <section className="card account-card" aria-labelledby="account-heading">
+            <h2 id="account-heading">Signed in</h2>
+            <p>
+              <strong>{account.user.name}</strong> <span className="muted">{account.user.email}</span>
+            </p>
+            <button className="button" type="button" onClick={() => void logOut()}>
+              Log out
+            </button>
+          </section>
+          <Dashboard />
+        </>
       )}
       {account.status === 'signed-out' && (
         <p className="button-row">

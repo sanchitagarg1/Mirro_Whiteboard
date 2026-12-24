@@ -9,6 +9,7 @@ export type Route =
   | { name: 'login' }
   | { name: 'signup' }
   | { name: 'board'; boardId: string }
+  | { name: 'workspace'; workspaceId: string }
   | { name: 'test' }
   | { name: 'not-found' };
 
@@ -17,6 +18,8 @@ export function matchRoute(pathname: string): Route {
   if (pathname === '/test' || pathname === '/test/') return { name: 'test' };
   if (pathname === '/login' || pathname === '/login/') return { name: 'login' };
   if (pathname === '/signup' || pathname === '/signup/') return { name: 'signup' };
+  const workspace = pathname.match(/^\/w\/([A-Za-z0-9_-]{1,64})\/?$/);
+  if (workspace?.[1]) return { name: 'workspace', workspaceId: workspace[1] };
   const board = pathname.match(/^\/board\/([A-Za-z0-9_-]{1,64})\/?$/);
   if (board?.[1]) return { name: 'board', boardId: board[1] };
   return { name: 'not-found' };
