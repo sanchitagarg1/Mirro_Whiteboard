@@ -12,6 +12,8 @@ describe('loadConfig', () => {
       trustProxy: true,
       databaseUrl: undefined,
       pgliteDir: './data/pglite',
+      webDistDir: './apps/web/dist',
+      allowedOrigins: [],
     });
   });
 
@@ -30,6 +32,12 @@ describe('loadConfig', () => {
     expect(loadConfig({ DATABASE_URL: '', PORT: '' })).toMatchObject({ databaseUrl: undefined, port: 4000 });
   });
 
+  it('parses ALLOWED_ORIGINS as a comma-separated list of normalised origins', () => {
+    expect(loadConfig({ ALLOWED_ORIGINS: ' https://app.example.com/ , http://localhost:5173' }).allowedOrigins).toEqual(
+      ['https://app.example.com', 'http://localhost:5173'],
+    );
+  });
+
   it('lets LOG_FORMAT override the environment default', () => {
     expect(loadConfig({ NODE_ENV: 'production', LOG_FORMAT: 'pretty' }).logFormat).toBe('pretty');
   });
@@ -41,6 +49,7 @@ describe('loadConfig', () => {
     ['TRUST_PROXY', 'maybe'],
     ['DATABASE_URL', 'mysql://localhost/mirro'],
     ['DATABASE_URL', 'not a url'],
+    ['ALLOWED_ORIGINS', 'https://ok.example,not-an-origin'],
   ])('rejects %s=%s with a message naming the variable', (name, value) => {
     expect(() => loadConfig({ [name]: value })).toThrow(ConfigError);
     expect(() => loadConfig({ [name]: value })).toThrow(name);

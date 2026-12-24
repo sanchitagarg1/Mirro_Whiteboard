@@ -32,7 +32,8 @@ describe(`HTTP app with a real database (${kind})`, () => {
     const logger = await createLogger({ logLevel: 'info', logFormat: 'json' }, 'test', logs);
     database = await openDatabase({ databaseUrl: testDatabaseUrl, pgliteDir: path.join(tempDir, 'pglite'), logger });
     await database.migrate();
-    app = buildApp({ config: { trustProxy: true }, logger, database, state });
+    const config = { trustProxy: true, allowedOrigins: [], webDistDir: path.join(tempDir, 'no-web-build') };
+    app = buildApp({ config, logger, database, state });
     await app.ready();
   });
 

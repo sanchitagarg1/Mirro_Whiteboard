@@ -14,6 +14,17 @@ const envSchema = z.object({
   TRUST_PROXY: z.stringbool().default(true),
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }).optional(),
   PGLITE_DIR: z.string().min(1).default('./data/pglite'),
+  WEB_DIST_DIR: z.string().min(1).default('./apps/web/dist'),
+  ALLOWED_ORIGINS: z
+    .string()
+    .default('')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+    )
+    .pipe(z.array(z.url({ protocol: /^https?$/ }))),
 });
 
 export interface Config {
@@ -26,6 +37,13 @@ export interface Config {
   /** Set: real Postgres. Unset: PGlite in `pgliteDir`. Contains a password, so never log it. */
   databaseUrl: string | undefined;
   pgliteDir: string;
+  /** The built web app (`npm run build`), served from the same port. */
+  webDistDir: string;
+  /**
+   * Extra origins allowed to open WebSockets, as `scheme://host[:port]`. Not needed for localhost, a LAN address or
+   * a tunnel: the current host is always accepted. Only for hosting the web app on a different domain later.
+   */
+  allowedOrigins: string[];
 }
 
 export class ConfigError extends Error {
@@ -48,6 +66,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     trustProxy: e.TRUST_PROXY,
     databaseUrl: e.DATABASE_URL,
     pgliteDir: e.PGLITE_DIR,
+    webDistDir: e.WEB_DIST_DIR,
+    allowedOrigins: e.ALLOWED_ORIGINS.map((origin) => new URL(origin).origin),
   };
 }
 

@@ -3,6 +3,9 @@ import type { Database } from '@mirro/db';
 import Fastify from 'fastify';
 import type { Logger } from 'pino';
 import type { Config } from './config';
+import { echoRoute } from './echo';
+import { registerWebApp } from './web-app';
+import { attachWebSockets } from './websocket';
 
 export interface ServerState {
   /** Set at the start of shutdown so /readyz tells load balancers to stop sending traffic. */
@@ -10,7 +13,7 @@ export interface ServerState {
 }
 
 export interface AppDeps {
-  config: Pick<Config, 'trustProxy'>;
+  config: Pick<Config, 'trustProxy' | 'allowedOrigins' | 'webDistDir'>;
   logger: Logger;
   database: Database;
   state: ServerState;
@@ -20,7 +23,7 @@ const READY_CHECK_TIMEOUT_MS = 2_000;
 
 /**
  * Builds the HTTP app without listening, so tests can call it with `app.inject()`.
- * The API, the sync WebSocket and the static web app are registered here in later steps.
+ * One server, one port: health checks, WebSocket endpoints, and the built web app. The API (P1) is added here.
  */
 export function buildApp({ config, logger, database, state }: AppDeps) {
   const app = Fastify({
@@ -30,10 +33,6 @@ export function buildApp({ config, logger, database, state }: AppDeps) {
     // Short random ids instead of Fastify's per-process counter, so ids stay unique across instances and restarts.
     genReqId: () => randomBytes(6).toString('base64url'),
   });
-
-  // Fastify's default 404 handler puts the raw URL (which may hold ?token=...) into a log message and the
-  // response body, where path-based redaction cannot reach. The request log line already has the redacted URL.
-  app.setNotFoundHandler((_request, reply) => reply.code(404).send({ error: 'not_found' }));
 
   // Health checks run every few seconds in production; log them only when something is wrong.
   app.get('/healthz', { logLevel: 'warn' }, async () => ({
@@ -51,6 +50,22 @@ export function buildApp({ config, logger, database, state }: AppDeps) {
       return reply.code(503).send({ status: 'unavailable', reason: 'database unreachable' });
     }
   });
+
+  const sockets = attachWebSockets(app.server, {
+    routes: [echoRoute],
+    logger,
+    trustProxy: config.trustProxy,
+    allowedOrigins: config.allowedOrigins,
+  });
+  // preClose runs before the HTTP server stops: open sockets would otherwise keep it from closing.
+  app.addHook('preClose', () => sockets.closeAll());
+
+  // Registered last: it also installs the 404 handler, which serves index.html for browser navigations.
+  const web = registerWebApp(app, config.webDistDir);
+  logger.info(
+    { webDistDir: web.root, built: web.built },
+    web.built ? 'serving the built web app' : 'web app not built; run npm run build to serve it from this port',
+  );
 
   return app;
 }
