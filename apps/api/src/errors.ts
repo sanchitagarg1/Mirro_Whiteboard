@@ -7,13 +7,22 @@ import { z } from 'zod';
  * Status codes follow section 1: 401 missing or bad token, 403 viewer or commenter writes, 404 unknown board or
  * object, 400 invalid input.
  */
-export type ErrorCode = 'unauthorized' | 'forbidden' | 'not_found' | 'invalid_input' | 'unavailable';
+export type ErrorCode =
+  | 'unauthorized'
+  | 'forbidden'
+  | 'not_found'
+  | 'invalid_input'
+  | 'conflict'
+  | 'rate_limited'
+  | 'unavailable';
 
 const STATUS: Record<ErrorCode, number> = {
   unauthorized: 401,
   forbidden: 403,
   not_found: 404,
   invalid_input: 400,
+  conflict: 409,
+  rate_limited: 429,
   unavailable: 503,
 };
 

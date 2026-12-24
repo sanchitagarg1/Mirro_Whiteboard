@@ -16,7 +16,13 @@ describe('loadConfig', () => {
       allowedOrigins: [],
       internalSecret: undefined,
       evalMode: false,
+      rateLimits: { authPerIp: 30, loginPerEmail: 10, apiPerMinute: 1200 },
     });
+  });
+
+  it('reads the rate limits and refuses nonsense', () => {
+    expect(loadConfig({ RATE_LIMIT_API_PER_MINUTE: '50' }).rateLimits.apiPerMinute).toBe(50);
+    expect(() => loadConfig({ RATE_LIMIT_AUTH_PER_IP: '0' })).toThrow(/RATE_LIMIT_AUTH_PER_IP/);
   });
 
   it('parses and coerces values', () => {

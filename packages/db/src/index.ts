@@ -1,8 +1,10 @@
 export * from './access';
+export * from './accounts';
 export * from './board-storage';
 export * from './client';
 export { DatabaseLockedError } from './directory-lock';
 export * from './eval-cleanup';
 export * from './eval-session';
+export { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from './passwords';
 export * from './schema';
 export * from './tokens';

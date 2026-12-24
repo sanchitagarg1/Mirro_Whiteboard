@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { boardRoutes, evalRoutes, metaRoutes } from '@mirro/api';
+import { authRoutes, boardRoutes, evalRoutes, metaRoutes } from '@mirro/api';
 import type { Database } from '@mirro/db';
 import type { Logger } from '@mirro/runtime';
 import type { SyncServer } from '@mirro/sync';
@@ -7,6 +7,7 @@ import Fastify from 'fastify';
 import type { Config } from './config';
 import { echoRoute } from './echo';
 import { registerInternalRoutes } from './internal';
+import { registerRequestGuards } from './request-guards';
 import { registerWebApp } from './web-app';
 import { attachWebSockets } from './websocket';
 
@@ -16,7 +17,8 @@ export interface ServerState {
 }
 
 export interface AppDeps {
-  config: Pick<Config, 'trustProxy' | 'allowedOrigins' | 'webDistDir' | 'internalSecret' | 'evalMode'>;
+  config: Pick<Config, 'trustProxy' | 'allowedOrigins' | 'webDistDir' | 'internalSecret' | 'evalMode'> &
+    Partial<Pick<Config, 'rateLimits'>>;
   logger: Logger;
   database: Database;
   state: ServerState;
@@ -69,7 +71,13 @@ export function buildApp({ config, logger, database, state, sync }: AppDeps) {
   });
 
   registerInternalRoutes(app, config.internalSecret);
+  registerRequestGuards(app, {
+    trustProxy: config.trustProxy,
+    allowedOrigins: config.allowedOrigins,
+    limits: config.rateLimits,
+  });
   app.register(metaRoutes, { evalMode: config.evalMode });
+  app.register(authRoutes, { database, limits: config.rateLimits });
   app.register(evalRoutes, { database, enabled: config.evalMode });
   if (sync) app.register(boardRoutes, { database, sync });
 

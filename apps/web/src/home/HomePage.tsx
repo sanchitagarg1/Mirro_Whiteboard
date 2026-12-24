@@ -1,11 +1,13 @@
 import { WS_PATHS } from '@mirro/shared';
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { logOut, useAccount } from '../lib/account';
 import { api } from '../lib/api';
 import { EchoConnection, type EchoStatus } from '../lib/echo-connection';
 import { webSocketUrl } from '../lib/server-url';
 
-/** The start page. Accounts and board lists arrive in P3; until then boards are opened through links. */
+/** The start page: sign-in state, test boards in eval mode, and a live connection check. Board lists come next. */
 export function HomePage() {
+  const account = useAccount();
   const [evalMode, setEvalMode] = useState<boolean | null>(null);
   useEffect(() => {
     api<{ evalMode: boolean }>('/api/config')
@@ -24,9 +26,28 @@ export function HomePage() {
           </a>
         </p>
       )}
-      <p className="muted">
-        Boards open through links that carry an access token. Sign-in and your own boards arrive in a later phase.
-      </p>
+      {account.status === 'signed-in' && (
+        <section className="card" aria-labelledby="account-heading">
+          <h2 id="account-heading">Signed in</h2>
+          <p>
+            <strong>{account.user.name}</strong> <span className="muted">{account.user.email}</span>
+          </p>
+          <p className="muted">Your workspaces and boards arrive in the next build step.</p>
+          <button className="button" type="button" onClick={() => void logOut()}>
+            Log out
+          </button>
+        </section>
+      )}
+      {account.status === 'signed-out' && (
+        <p className="button-row">
+          <a className="button primary" href="/signup">
+            Create an account
+          </a>
+          <a className="button" href="/login">
+            Log in
+          </a>
+        </p>
+      )}
       <ConnectionCard />
     </main>
   );

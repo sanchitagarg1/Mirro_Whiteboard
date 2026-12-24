@@ -35,6 +35,9 @@ export default defineConfig({
       PORT: String(port),
       PGLITE_DIR: dataDir,
       EVAL_MODE: 'true',
+      // The suite signs up many accounts from one address; the limits themselves are tested in auth.int.test.ts.
+      RATE_LIMIT_AUTH_PER_IP: '10000',
+      RATE_LIMIT_LOGIN_PER_EMAIL: '10000',
       DATABASE_URL: process.env.TEST_DATABASE_URL ?? '',
     },
     gracefulShutdown: { signal: 'SIGTERM', timeout: 10_000 },

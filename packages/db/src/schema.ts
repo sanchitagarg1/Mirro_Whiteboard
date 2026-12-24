@@ -1,5 +1,15 @@
 import { ROLES } from '@mirro/shared';
-import { bigint, boolean, customType, index, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core';
+import {
+  bigint,
+  boolean,
+  customType,
+  index,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
 
 /**
  * Raw bytes, stored as Postgres `bytea`. Yjs updates and snapshots are binary.
@@ -23,16 +33,24 @@ export const boards = pgTable('boards', {
 });
 
 /**
- * People. P1 has eval users only; P3 adds accounts (email, password hash) and guests who join a share link by name.
+ * People: eval users (section 1), accounts (email and password) and guests who join a share link by name (P3).
  * `name` and `color` are what other people see in presence; the server sets them, never the client (section 5).
  */
-export const users = pgTable('users', {
-  id: text('id').primaryKey(),
-  name: text('name').notNull(),
-  color: text('color').notNull(),
-  kind: text('kind', { enum: ['eval', 'guest', 'account'] }).notNull(),
-  createdAt: createdAt(),
-});
+export const users = pgTable(
+  'users',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    color: text('color').notNull(),
+    kind: text('kind', { enum: ['eval', 'guest', 'account'] }).notNull(),
+    /** Accounts only. Stored trimmed and lower-cased, so the unique index is case-insensitive. */
+    email: text('email'),
+    /** Accounts only: `scrypt$N$r$p$salt$hash` (see passwords.ts). Never leaves the server. */
+    passwordHash: text('password_hash'),
+    createdAt: createdAt(),
+  },
+  (table) => [uniqueIndex('users_email_idx').on(table.email)],
+);
 
 /** Who can do what on a board. The role is read on every connection, so a change applies on the next reconnect. */
 export const boardMembers = pgTable(

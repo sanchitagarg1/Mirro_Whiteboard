@@ -17,6 +17,9 @@ const envSchema = z.object({
   WEB_DIST_DIR: z.string().min(1).default('./apps/web/dist'),
   INTERNAL_SECRET: z.string().min(32, 'must be at least 32 characters').optional(),
   EVAL_MODE: z.stringbool().default(false),
+  RATE_LIMIT_AUTH_PER_IP: z.coerce.number().int().min(1).default(30),
+  RATE_LIMIT_LOGIN_PER_EMAIL: z.coerce.number().int().min(1).default(10),
+  RATE_LIMIT_API_PER_MINUTE: z.coerce.number().int().min(1).default(1200),
   ALLOWED_ORIGINS: z
     .string()
     .default('')
@@ -50,6 +53,8 @@ export interface Config {
   internalSecret: string | undefined;
   /** Section 1: enables POST /api/eval/session. Off by default; on in .env.example for local use and the tests. */
   evalMode: boolean;
+  /** Per-IP and per-email limits (P3). Eval tokens are never limited. */
+  rateLimits: { authPerIp: number; loginPerEmail: number; apiPerMinute: number };
 }
 
 export class ConfigError extends Error {
@@ -74,5 +79,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     allowedOrigins: e.ALLOWED_ORIGINS.map((origin) => new URL(origin).origin),
     internalSecret: e.INTERNAL_SECRET,
     evalMode: e.EVAL_MODE,
+    rateLimits: {
+      authPerIp: e.RATE_LIMIT_AUTH_PER_IP,
+      loginPerEmail: e.RATE_LIMIT_LOGIN_PER_EMAIL,
+      apiPerMinute: e.RATE_LIMIT_API_PER_MINUTE,
+    },
   };
 }

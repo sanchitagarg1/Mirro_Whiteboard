@@ -1,3 +1,4 @@
+import { AuthPage } from './account/AuthPage';
 import { BoardPage } from './board/BoardPage';
 import { HomePage } from './home/HomePage';
 import { matchRoute, usePathname } from './lib/router';
@@ -10,6 +11,10 @@ export function App() {
       return <HomePage />;
     case 'test':
       return <TestPage />;
+    case 'login':
+      return <AuthPage key="login" mode="login" />;
+    case 'signup':
+      return <AuthPage key="signup" mode="signup" />;
     case 'board':
       return <BoardPage key={route.boardId} boardId={route.boardId} />;
     case 'not-found':

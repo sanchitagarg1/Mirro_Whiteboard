@@ -4,6 +4,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** Per-field problems of a 400 answer, e.g. `[{ path: 'password', message: 'use at least 8 characters' }]`. */
+    readonly issues?: Array<{ path: string; message: string }>,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -21,7 +23,13 @@ export async function api<T>(
   const text = await response.text();
   const data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
   if (!response.ok) {
-    throw new ApiError(response.status, String(data.error ?? 'error'), String(data.message ?? response.statusText));
+    const issues = Array.isArray(data.issues) ? (data.issues as Array<{ path: string; message: string }>) : undefined;
+    throw new ApiError(
+      response.status,
+      String(data.error ?? 'error'),
+      String(data.message ?? response.statusText),
+      issues,
+    );
   }
   return data as T;
 }
