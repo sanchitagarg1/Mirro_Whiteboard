@@ -38,3 +38,24 @@ export const tabStorage = {
     }
   },
 };
+
+/**
+ * Small per-browser conveniences (minimap on or off), kept across visits in localStorage. Never throws, and the
+ * page works the same without it: a missing value means the default.
+ */
+export const preferences = {
+  get(key: string): string | null {
+    try {
+      return window.localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key: string, value: string): void {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch {
+      // blocked or full: the choice lasts for this page only
+    }
+  },
+};

@@ -1,9 +1,106 @@
-import { OBJECT_COLORS, type ObjectColor, paintFor } from '@mirro/shared';
+import { type AlignMode, OBJECT_COLORS, type ObjectColor, paintFor } from '@mirro/shared';
 import { type CSSProperties, type ReactNode, useSyncExternalStore } from 'react';
 import { useStore } from 'zustand';
 import type { BoardSession } from '../board/board-session';
 import type { BoardEditor } from './board-editor';
 import type { Tool, UiStore } from './ui-store';
+
+const ALIGN: Array<{ mode: AlignMode; label: string; keys: string; icon: ReactNode }> = [
+  {
+    mode: 'left',
+    label: 'Align left',
+    keys: 'Alt A',
+    icon: (
+      <>
+        <path d="M4 3v14" />
+        <rect x="7" y="5" width="9" height="3" rx="1" />
+        <rect x="7" y="12" width="5" height="3" rx="1" />
+      </>
+    ),
+  },
+  {
+    mode: 'center',
+    label: 'Align centres',
+    keys: 'Alt H',
+    icon: (
+      <>
+        <path d="M10 3v14" />
+        <rect x="5" y="5" width="10" height="3" rx="1" />
+        <rect x="7" y="12" width="6" height="3" rx="1" />
+      </>
+    ),
+  },
+  {
+    mode: 'right',
+    label: 'Align right',
+    keys: 'Alt D',
+    icon: (
+      <>
+        <path d="M16 3v14" />
+        <rect x="4" y="5" width="9" height="3" rx="1" />
+        <rect x="8" y="12" width="5" height="3" rx="1" />
+      </>
+    ),
+  },
+  {
+    mode: 'top',
+    label: 'Align top',
+    keys: 'Alt W',
+    icon: (
+      <>
+        <path d="M3 4h14" />
+        <rect x="5" y="7" width="3" height="9" rx="1" />
+        <rect x="12" y="7" width="3" height="5" rx="1" />
+      </>
+    ),
+  },
+  {
+    mode: 'middle',
+    label: 'Align middles',
+    keys: 'Alt V',
+    icon: (
+      <>
+        <path d="M3 10h14" />
+        <rect x="5" y="5" width="3" height="10" rx="1" />
+        <rect x="12" y="7" width="3" height="6" rx="1" />
+      </>
+    ),
+  },
+  {
+    mode: 'bottom',
+    label: 'Align bottom',
+    keys: 'Alt S',
+    icon: (
+      <>
+        <path d="M3 16h14" />
+        <rect x="5" y="4" width="3" height="9" rx="1" />
+        <rect x="12" y="8" width="3" height="5" rx="1" />
+      </>
+    ),
+  },
+  {
+    mode: 'distribute-horizontal',
+    label: 'Space evenly across',
+    keys: 'Alt Shift H',
+    icon: (
+      <>
+        <path d="M3 3v14M17 3v14" />
+        <rect x="8" y="6" width="4" height="8" rx="1" />
+      </>
+    ),
+  },
+  {
+    mode: 'distribute-vertical',
+    label: 'Space evenly down',
+    keys: 'Alt Shift V',
+    icon: (
+      <>
+        <path d="M3 3h14M3 17h14" />
+        <rect x="6" y="8" width="8" height="4" rx="1" />
+      </>
+    ),
+  },
+];
 
 const TOOLS: Array<{ tool: Tool; label: string; key: string; icon: ReactNode; edit: boolean }> = [
   { tool: 'select', label: 'Select', key: 'V', edit: false, icon: <path d="M5 3l12 7-5 1.5L9.5 17z" /> },
@@ -186,6 +283,27 @@ export function Toolbar({
               </Icon>
             </button>
           </div>
+          {selected >= 2 && (
+            // Shown only for a multiple selection, so the toolbar stays short the rest of the time.
+            <div className="toolbar-group" data-testid="align-tools">
+              {ALIGN.map((entry) => {
+                const distribute = entry.mode.startsWith('distribute');
+                return (
+                  <button
+                    key={entry.mode}
+                    type="button"
+                    className="tool-button"
+                    disabled={distribute && selected < 3}
+                    onClick={() => editor.align(entry.mode)}
+                    aria-label={`${entry.label} (${entry.keys})`}
+                    title={`${entry.label} (${entry.keys})${distribute ? ', three or more objects' : ''}`}
+                  >
+                    <Icon>{entry.icon}</Icon>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </>
       )}
     </div>

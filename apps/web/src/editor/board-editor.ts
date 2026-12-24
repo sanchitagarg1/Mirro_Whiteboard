@@ -1,4 +1,7 @@
 import {
+  type AlignMode,
+  alignObjects,
+  asOneUndoStep,
   type BoardObject,
   type Box,
   boxBounds,
@@ -51,6 +54,16 @@ type Gesture =
   | { kind: 'resize'; id: string; handle: Handle; startBox: Box; box: Box; keepAspect: boolean; endUndo: () => void }
   | { kind: 'create'; tool: CreateTool; start: Point; current: Point; startScreen: Point }
   | { kind: 'connect'; from: string | null; start: Point; current: Point; hover: string | null };
+
+/** Alt + key aligns the selection (by physical key, so it also works where Alt types a special character). */
+const ALIGN_KEYS: Record<string, AlignMode> = {
+  KeyA: 'left',
+  KeyH: 'center',
+  KeyD: 'right',
+  KeyW: 'top',
+  KeyV: 'middle',
+  KeyS: 'bottom',
+};
 
 const COMMIT_MS = 50; // section 4: at most about 20 updates per second during a drag
 const DRAG_THRESHOLD_PX = 3;
@@ -161,7 +174,7 @@ export class BoardEditor implements InputHandler {
   deleteSelection(): void {
     const { selection } = this.ui.getState();
     if (!this.canEdit || selection.length === 0) return;
-    deleteObjects(this.session.doc, selection, this.origin);
+    this.step(() => deleteObjects(this.session.doc, selection, this.origin));
     this.select([]);
   }
 
@@ -169,15 +182,24 @@ export class BoardEditor implements InputHandler {
     this.ui.setState({ color });
     const { selection } = this.ui.getState();
     if (!this.canEdit || selection.length === 0) return;
-    this.session.doc.transact(() => {
-      for (const id of selection) this.tryOperation(() => updateObject(this.session.doc, id, { color }, this.origin));
-    }, this.session.localOrigin);
+    this.step(() =>
+      this.session.doc.transact(() => {
+        for (const id of selection) this.tryOperation(() => updateObject(this.session.doc, id, { color }, this.origin));
+      }, this.session.localOrigin),
+    );
   }
 
   reorder(where: 'front' | 'back'): void {
     const { selection } = this.ui.getState();
     if (!this.canEdit || selection.length === 0) return;
-    (where === 'front' ? bringToFront : sendToBack)(this.session.doc, selection, this.origin);
+    this.step(() => (where === 'front' ? bringToFront : sendToBack)(this.session.doc, selection, this.origin));
+  }
+
+  /** Aligns or distributes the selection (two objects to align, three to distribute). */
+  align(mode: AlignMode): void {
+    const { selection } = this.ui.getState();
+    if (!this.canEdit || selection.length < 2) return;
+    this.step(() => alignObjects(this.session.doc, selection, mode, this.origin));
   }
 
   undo(): void {
@@ -408,6 +430,18 @@ export class BoardEditor implements InputHandler {
     }
     if (!this.canEdit) return false;
 
+    if (event.altKey && !mod) {
+      if (event.shiftKey && (event.code === 'KeyH' || event.code === 'KeyV')) {
+        this.align(event.code === 'KeyH' ? 'distribute-horizontal' : 'distribute-vertical');
+        return done();
+      }
+      const mode = ALIGN_KEYS[event.code];
+      if (mode && !event.shiftKey) {
+        this.align(mode);
+        return done();
+      }
+    }
+
     if (event.key === 'Delete' || event.key === 'Backspace') {
       this.deleteSelection();
       return done();
@@ -492,7 +526,9 @@ export class BoardEditor implements InputHandler {
         y: this.lastPointer.y - (bounds.minY + bounds.maxY) / 2,
       };
     }
-    const ids = pasteObjects(this.session.doc, payload, { ...this.origin, offset, createdBy: this.userId });
+    const ids = this.step(() =>
+      pasteObjects(this.session.doc, payload, { ...this.origin, offset, createdBy: this.userId }),
+    );
     this.select(ids);
   }
 
@@ -565,21 +601,22 @@ export class BoardEditor implements InputHandler {
     const geometry = box ?? { x: point.x - size.w / 2, y: point.y - size.h / 2, w: size.w, h: size.h };
     const center = { x: geometry.x + geometry.w / 2, y: geometry.y + geometry.h / 2 };
     const type: ObjectType = tool;
-    const id = this.tryOperation(() =>
-      createObject(
-        this.session.doc,
-        {
-          type,
-          ...geometry,
-          text: tool === 'frame' && text === '' ? 'Frame' : text,
-          color: tool === 'sticky' ? this.ui.getState().color : null,
-          parentId: tool === 'frame' ? null : this.view.frameAt(center),
-        },
-        { ...this.origin, createdBy: this.userId },
+    const id = this.step(() =>
+      this.tryOperation(() =>
+        createObject(
+          this.session.doc,
+          {
+            type,
+            ...geometry,
+            text: tool === 'frame' && text === '' ? 'Frame' : text,
+            color: tool === 'sticky' ? this.ui.getState().color : null,
+            parentId: tool === 'frame' ? null : this.view.frameAt(center),
+          },
+          { ...this.origin, createdBy: this.userId },
+        ),
       ),
-    );
+    ); // creating is its own undo step, apart from typing into it
     if (!id) return;
-    this.session.undo.stopCapturing(); // creating is its own undo step, apart from typing into it
     this.ui.setState({ tool: 'select', selection: [id] });
     if (tool === 'sticky' || tool === 'text') this.startEditing(id);
   }
@@ -588,20 +625,22 @@ export class BoardEditor implements InputHandler {
     const to = this.connectableAt(g.current, g.from);
     const end = to ? this.centerOf(to) : g.current;
     if (Math.hypot(end.x - g.start.x, end.y - g.start.y) * this.view.getZoom() < 8 && !to) return; // a click, not a line
-    const id = this.tryOperation(() =>
-      createObject(
-        this.session.doc,
-        {
-          type: 'connector',
-          x: g.start.x,
-          y: g.start.y,
-          w: end.x - g.start.x,
-          h: end.y - g.start.y,
-          text: '',
-          from: g.from,
-          to,
-        },
-        { ...this.origin, createdBy: this.userId },
+    const id = this.step(() =>
+      this.tryOperation(() =>
+        createObject(
+          this.session.doc,
+          {
+            type: 'connector',
+            x: g.start.x,
+            y: g.start.y,
+            w: end.x - g.start.x,
+            h: end.y - g.start.y,
+            text: '',
+            from: g.from,
+            to,
+          },
+          { ...this.origin, createdBy: this.userId },
+        ),
       ),
     );
     if (id) this.ui.setState({ tool: 'select', selection: [id] });
@@ -675,6 +714,14 @@ export class BoardEditor implements InputHandler {
       }
     }
     this.view.setCursorStyle(this.view.hitTest(world, 6) ? 'move' : '');
+  }
+
+  /**
+   * A discrete action (delete, colour, z-order, align, paste, create) is one undo step of its own, even right after
+   * another one; only continuous input (typing, holding an arrow key) merges within the capture timeout.
+   */
+  private step<T>(work: () => T): T {
+    return asOneUndoStep(this.session.undo, work);
   }
 
   private tryOperation<T>(operation: () => T): T | undefined {

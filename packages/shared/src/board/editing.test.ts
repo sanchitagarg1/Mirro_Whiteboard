@@ -4,7 +4,16 @@ import { copyObjects, isClipboardPayload, pasteObjects } from './clipboard';
 import type { DisplayItem } from './display-list';
 import { getObject, getObjects } from './document';
 import { distanceToSegment, hitsItem, topmostHit } from './hit-test';
-import { createObject, editText, moveObjects, resizeObject, setText, textEdit, updateObject } from './operations';
+import {
+  alignObjects,
+  createObject,
+  editText,
+  moveObjects,
+  resizeObject,
+  setText,
+  textEdit,
+  updateObject,
+} from './operations';
 import { sticky, syncAll, twoReplicas } from './test-helpers';
 import { bindTextCursor } from './text-cursor';
 import { asOneUndoStep, createUndoManager } from './undo';
@@ -273,5 +282,50 @@ describe('editText', () => {
     expect(editText(doc, id, { start: 99, deleteCount: 99, insert: '!' }, ctx).text).toBe('world!');
     expect(editText(doc, id, { start: -3, deleteCount: 1, insert: 'W' }, ctx).text).toBe('World!');
     expect(() => editText(doc, 'missing', { start: 0, deleteCount: 0, insert: 'x' }, ctx)).toThrow(/not found/);
+  });
+});
+
+describe('alignObjects', () => {
+  const ctx = { origin: 'me' };
+  const board = () => {
+    const doc = new Y.Doc();
+    const a = createObject(doc, sticky({ x: 0, y: 0, w: 100, h: 100 }), ctx);
+    const b = createObject(doc, sticky({ x: 300, y: 50, w: 50, h: 80 }), ctx);
+    const c = createObject(doc, sticky({ x: 120, y: 200, w: 60, h: 40 }), ctx);
+    return { doc, a, b, c, at: (id: string) => getObject(doc, id) as NonNullable<ReturnType<typeof getObject>> };
+  };
+
+  it('aligns edges and centres to the selection bounds', () => {
+    const { doc, a, b, c, at } = board();
+    alignObjects(doc, [a, b, c], 'right', ctx); // right edge 350
+    expect([at(a).x + at(a).w, at(b).x + at(b).w, at(c).x + at(c).w]).toEqual([350, 350, 350]);
+    alignObjects(doc, [a, b, c], 'top', ctx);
+    expect([at(a).y, at(b).y, at(c).y]).toEqual([0, 0, 0]);
+    alignObjects(doc, [a, b, c], 'middle', ctx); // bounds 0..100, so centres at 50
+    expect([at(a).y + at(a).h / 2, at(b).y + at(b).h / 2, at(c).y + at(c).h / 2]).toEqual([50, 50, 50]);
+    alignObjects(doc, [a, b, c], 'left', ctx);
+    expect([at(a).x, at(b).x, at(c).x]).toEqual([250, 250, 250]);
+  });
+
+  it('distributes with equal gaps, keeping the outermost objects in place', () => {
+    const { doc, a, b, c, at } = board();
+    alignObjects(doc, [a, b, c], 'distribute-horizontal', ctx); // span 0..350, sizes 210, so gaps of 70
+    expect([at(a).x, at(c).x, at(b).x]).toEqual([0, 170, 300]);
+    expect(alignObjects(doc, [a, b], 'distribute-vertical', ctx)).toBe(0); // needs three
+  });
+
+  it('frames carry their contents; objects inside a selected frame and connectors are left to it', () => {
+    const doc = new Y.Doc();
+    const frame = createObject(doc, { type: 'frame', x: 100, y: 0, w: 200, h: 200, text: '' }, ctx);
+    const inside = createObject(doc, sticky({ x: 150, y: 50, w: 50, h: 50, parentId: frame }), ctx);
+    const other = createObject(doc, sticky({ x: 0, y: 300, w: 50, h: 50 }), ctx);
+    const line = createObject(doc, { type: 'connector', x: 500, y: 500, w: 10, h: 10, text: '' }, ctx);
+    let transactions = 0;
+    doc.on('afterTransaction', () => transactions++);
+    expect(alignObjects(doc, [frame, inside, other, line], 'left', ctx)).toBe(1); // only the frame moves
+    expect(transactions).toBe(1);
+    expect(getObject(doc, frame)?.x).toBe(0);
+    expect(getObject(doc, inside)?.x).toBe(50); // moved with its frame, once
+    expect(getObject(doc, line)?.x).toBe(500);
   });
 });

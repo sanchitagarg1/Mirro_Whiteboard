@@ -319,6 +319,106 @@ function checkEndpoints(doc: Y.Doc, id: string, type: string, from: string | nul
   }
 }
 
+export type AlignMode =
+  | 'left'
+  | 'center'
+  | 'right'
+  | 'top'
+  | 'middle'
+  | 'bottom'
+  | 'distribute-horizontal'
+  | 'distribute-vertical';
+
+/**
+ * Aligns objects to a common edge or centre, or spaces them evenly (section 7: align). Distributing keeps the first
+ * and last object where they are and makes the gaps between neighbours equal. Connectors are skipped (attached ends
+ * follow their objects), and so is an object inside another selected frame, because the frame carries it. Frames
+ * carry their contents. Needs two objects to align and three to distribute; returns how many moved.
+ */
+export function alignObjects(
+  doc: Y.Doc,
+  ids: readonly string[],
+  mode: AlignMode,
+  { origin }: OperationContext,
+): number {
+  return doc.transact(() => {
+    const all = getObjects(doc);
+    const byId = new Map(all.map((object) => [object.id, object]));
+    const selected = new Set(ids.filter((id) => byId.has(id)));
+    const insideSelected = (object: BoardObject) => {
+      const seen = new Set<string>();
+      let parent = object.parentId;
+      while (parent !== null && !seen.has(parent)) {
+        if (selected.has(parent)) return true;
+        seen.add(parent);
+        parent = byId.get(parent)?.parentId ?? null;
+      }
+      return false;
+    };
+    const targets = [...selected]
+      .map((id) => byId.get(id) as BoardObject)
+      .filter((object) => object.type !== 'connector' && !insideSelected(object));
+    const distribute = mode === 'distribute-horizontal' || mode === 'distribute-vertical';
+    if (targets.length < (distribute ? 3 : 2)) return 0;
+
+    const deltas = new Map<string, { dx: number; dy: number }>();
+    if (distribute) {
+      const horizontal = mode === 'distribute-horizontal';
+      const start = (o: BoardObject) => (horizontal ? o.x : o.y);
+      const size = (o: BoardObject) => (horizontal ? o.w : o.h);
+      const sorted = [...targets].sort(
+        (a, b) => start(a) + size(a) / 2 - (start(b) + size(b) / 2) || (a.id < b.id ? -1 : 1),
+      );
+      const first = sorted[0] as BoardObject;
+      const last = sorted[sorted.length - 1] as BoardObject;
+      const span = start(last) + size(last) - start(first);
+      const gap = (span - sorted.reduce((sum, o) => sum + size(o), 0)) / (sorted.length - 1);
+      let cursor = start(first);
+      for (const object of sorted) {
+        const delta = object === last ? 0 : cursor - start(object); // the last one stays exactly put
+        deltas.set(object.id, horizontal ? { dx: delta, dy: 0 } : { dx: 0, dy: delta });
+        cursor += size(object) + gap;
+      }
+    } else {
+      const minX = Math.min(...targets.map((o) => o.x));
+      const maxX = Math.max(...targets.map((o) => o.x + o.w));
+      const minY = Math.min(...targets.map((o) => o.y));
+      const maxY = Math.max(...targets.map((o) => o.y + o.h));
+      for (const o of targets) {
+        const dx =
+          mode === 'left'
+            ? minX - o.x
+            : mode === 'center'
+              ? (minX + maxX) / 2 - (o.x + o.w / 2)
+              : mode === 'right'
+                ? maxX - (o.x + o.w)
+                : 0;
+        const dy =
+          mode === 'top'
+            ? minY - o.y
+            : mode === 'middle'
+              ? (minY + maxY) / 2 - (o.y + o.h / 2)
+              : mode === 'bottom'
+                ? maxY - (o.y + o.h)
+                : 0;
+        deltas.set(o.id, { dx, dy });
+      }
+    }
+
+    // Each target's subtree is disjoint from the others' (nested targets were dropped), so each object moves once.
+    const children = childrenIndex(all);
+    let moved = 0;
+    for (const [id, { dx, dy }] of deltas) {
+      if (dx === 0 && dy === 0) continue;
+      const subtree = new Set<string>();
+      addDescendants(id, children, subtree);
+      shift(doc, all, subtree, dx, dy);
+      moved++;
+    }
+    return moved;
+  }, origin);
+}
+
 function childrenIndex(all: readonly BoardObject[]): Map<string, string[]> {
   const children = new Map<string, string[]>();
   for (const object of all) {

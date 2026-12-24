@@ -186,7 +186,7 @@ export class CanvasView {
 
   /** Shows every object (or the origin of an empty board). */
   zoomToFit(): void {
-    const bounds = unionBounds([...this.items.values()].map(itemBounds));
+    const bounds = this.contentBounds();
     this.setCamera(bounds ? fitBounds(bounds, this.viewport) : centeredOnOrigin(this.viewport));
   }
 
@@ -221,6 +221,30 @@ export class CanvasView {
   onObjectsChanged(listener: (ids: ReadonlySet<string>) => void): () => void {
     this.changeListeners.add(listener);
     return () => this.changeListeners.delete(listener);
+  }
+
+  getViewport(): Viewport {
+    return this.viewport;
+  }
+
+  /** Every display item (for the minimap; read-only). */
+  getItems(): IterableIterator<DisplayItem> {
+    return this.items.values();
+  }
+
+  /** The bounds of everything on the board, or null when it is empty. */
+  contentBounds(): Bounds | null {
+    return unionBounds([...this.items.values()].map(itemBounds));
+  }
+
+  /** Moves the camera so that `point` is in the middle of the view, at the current zoom. */
+  centerOn(point: Point): void {
+    const zoom = this.camera.zoom;
+    this.setCamera({
+      zoom,
+      x: point.x - this.viewport.width / (2 * zoom),
+      y: point.y - this.viewport.height / (2 * zoom),
+    });
   }
 
   getTheme(): Theme {

@@ -3,7 +3,18 @@ import type { BoardSession } from '../board/board-session';
 import { BoardEditor } from '../editor/board-editor';
 import { Toolbar } from '../editor/Toolbar';
 import { createUiStore, type UiStore } from '../editor/ui-store';
+import { preferences } from '../lib/storage';
 import { CanvasView } from './canvas-view';
+import { Minimap } from './minimap';
+
+const MINIMAP_KEY = 'mirro.minimap';
+
+/** The minimap starts on, except on phone-sized screens where the board needs the room; the choice is remembered. */
+function initialMinimap(): boolean {
+  const saved = preferences.get(MINIMAP_KEY);
+  if (saved === 'on' || saved === 'off') return saved === 'on';
+  return typeof window === 'undefined' || window.innerWidth >= 640;
+}
 
 interface Mounted {
   view: CanvasView;
@@ -24,6 +35,13 @@ export function BoardCanvas({
   const hostRef = useRef<HTMLDivElement>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = useState<Mounted | null>(null);
+  const [minimap, setMinimap] = useState(initialMinimap);
+  const toggleMinimap = () => {
+    setMinimap((shown) => {
+      preferences.set(MINIMAP_KEY, shown ? 'off' : 'on');
+      return !shown;
+    });
+  };
 
   useEffect(() => {
     if (!hostRef.current || !textLayerRef.current) return;
@@ -59,14 +77,38 @@ export function BoardCanvas({
         <>
           <Toolbar editor={mounted.editor} ui={mounted.ui} session={session} canEdit={canEdit} />
           <EmptyState view={mounted.view} canEdit={canEdit} />
-          <ZoomControls view={mounted.view} />
+          {minimap && <MinimapPanel view={mounted.view} />}
+          <ZoomControls view={mounted.view} minimap={minimap} onToggleMinimap={toggleMinimap} />
         </>
       )}
     </div>
   );
 }
 
-function ZoomControls({ view }: { view: CanvasView }) {
+function MinimapPanel({ view }: { view: CanvasView }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    if (!ref.current) return;
+    const created = new Minimap(view, ref.current);
+    return () => created.destroy();
+  }, [view]);
+  // Hidden from screen readers: a visual shortcut only; Fit and the zoom buttons do the same from the keyboard.
+  return (
+    <div className="minimap" aria-hidden="true">
+      <canvas ref={ref} data-testid="minimap" />
+    </div>
+  );
+}
+
+function ZoomControls({
+  view,
+  minimap,
+  onToggleMinimap,
+}: {
+  view: CanvasView;
+  minimap: boolean;
+  onToggleMinimap: () => void;
+}) {
   const zoom = useSyncExternalStore(view.subscribeCamera, () => view.getCamera().zoom);
   const count = useSyncExternalStore(view.subscribeObjectCount, view.getObjectCount);
   return (
@@ -97,6 +139,15 @@ function ZoomControls({ view }: { view: CanvasView }) {
           title="Show everything (Shift 1)"
         >
           Fit
+        </button>
+        <button
+          type="button"
+          onClick={onToggleMinimap}
+          aria-pressed={minimap}
+          aria-label="Minimap"
+          title={minimap ? 'Hide the minimap' : 'Show the minimap'}
+        >
+          Map
         </button>
       </div>
     </div>

@@ -8,6 +8,8 @@ export * from './geometry';
 export * from './hit-test';
 export { observeObjects } from './observe';
 export {
+  type AlignMode,
+  alignObjects,
   bringToFront,
   createObject,
   deleteObject,
