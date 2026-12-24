@@ -16,6 +16,7 @@ const envSchema = z.object({
   PGLITE_DIR: z.string().min(1).default('./data/pglite'),
   WEB_DIST_DIR: z.string().min(1).default('./apps/web/dist'),
   INTERNAL_SECRET: z.string().min(32, 'must be at least 32 characters').optional(),
+  EVAL_MODE: z.stringbool().default(false),
   ALLOWED_ORIGINS: z
     .string()
     .default('')
@@ -47,6 +48,8 @@ export interface Config {
   allowedOrigins: string[];
   /** Shared secret for the internal API used by the worker. `npm run dev` / `npm start` generate one into .env. */
   internalSecret: string | undefined;
+  /** Section 1: enables POST /api/eval/session. Off by default; on in .env.example for local use and the tests. */
+  evalMode: boolean;
 }
 
 export class ConfigError extends Error {
@@ -70,5 +73,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     webDistDir: e.WEB_DIST_DIR,
     allowedOrigins: e.ALLOWED_ORIGINS.map((origin) => new URL(origin).origin),
     internalSecret: e.INTERNAL_SECRET,
+    evalMode: e.EVAL_MODE,
   };
 }

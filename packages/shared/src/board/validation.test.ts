@@ -70,3 +70,15 @@ describe('objectPatchSchema (PATCH body)', () => {
     expect(JSON.stringify(result.error?.issues)).toContain('id');
   });
 });
+
+describe('objectPatchSchema messages', () => {
+  it('reports only the forbidden key for {"id": ...}, not also "nothing to change"', () => {
+    const result = objectPatchSchema.safeParse({ id: 'x' });
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual(['Unrecognized key: "id"']);
+  });
+
+  it('reports "nothing to change" for an empty body', () => {
+    const result = objectPatchSchema.safeParse({});
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual(['nothing to change: send at least one field']);
+  });
+});

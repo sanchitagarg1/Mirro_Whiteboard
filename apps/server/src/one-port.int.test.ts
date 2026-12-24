@@ -43,7 +43,14 @@ afterAll(async () => {
 
 async function startServer(config: Partial<AppDeps['config']> = {}) {
   const app = buildApp({
-    config: { trustProxy: true, allowedOrigins: [], webDistDir: distDir, internalSecret: TEST_SECRET, ...config },
+    config: {
+      trustProxy: true,
+      allowedOrigins: [],
+      webDistDir: distDir,
+      internalSecret: TEST_SECRET,
+      evalMode: false,
+      ...config,
+    },
     logger: await createLogger({ logLevel: 'silent', logFormat: 'json' }, 'test'),
     database: fakeDatabase,
     state: { shuttingDown: false },

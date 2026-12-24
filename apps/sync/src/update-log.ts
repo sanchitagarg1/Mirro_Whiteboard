@@ -131,6 +131,19 @@ export function createUpdateLog({ append, logger, flushDelayMs = 30 }: UpdateLog
       await Promise.all([...queues.keys()].map((boardId) => this.flush(boardId)));
     },
 
+    /**
+     * Forgets everything queued for a board that no longer exists (an expired eval board), so it is not retried
+     * forever against a missing row. Waiters are rejected: nothing was stored for them.
+     */
+    discard(boardId: string): void {
+      const queue = queues.get(boardId);
+      if (!queue) return;
+      if (queue.timer) clearTimeout(queue.timer);
+      for (const waiter of queue.waiters.splice(0)) waiter.reject(new Error(`board ${boardId} was deleted`));
+      queue.pending.length = 0;
+      queues.delete(boardId);
+    },
+
     /** Updates not yet stored, across all boards. */
     get pendingCount(): number {
       let count = 0;

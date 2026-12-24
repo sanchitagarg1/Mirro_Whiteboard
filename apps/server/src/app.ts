@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { boardRoutes, evalRoutes } from '@mirro/api';
 import type { Database } from '@mirro/db';
 import type { Logger } from '@mirro/runtime';
 import type { SyncServer } from '@mirro/sync';
@@ -15,7 +16,7 @@ export interface ServerState {
 }
 
 export interface AppDeps {
-  config: Pick<Config, 'trustProxy' | 'allowedOrigins' | 'webDistDir' | 'internalSecret'>;
+  config: Pick<Config, 'trustProxy' | 'allowedOrigins' | 'webDistDir' | 'internalSecret' | 'evalMode'>;
   logger: Logger;
   database: Database;
   state: ServerState;
@@ -55,7 +56,21 @@ export function buildApp({ config, logger, database, state, sync }: AppDeps) {
     }
   });
 
+  // One JSON shape for every error, including Fastify's own (malformed JSON, body too large, wrong content type).
+  app.setErrorHandler((error, request, reply) => {
+    const status = (error as { statusCode?: unknown }).statusCode;
+    if (typeof status === 'number' && status >= 400 && status < 500) {
+      return reply
+        .code(status)
+        .send({ error: status === 400 ? 'invalid_input' : 'invalid_request', message: (error as Error).message });
+    }
+    request.log.error({ err: error }, 'request failed');
+    return reply.code(500).send({ error: 'internal', message: 'internal error' });
+  });
+
   registerInternalRoutes(app, config.internalSecret);
+  app.register(evalRoutes, { database, enabled: config.evalMode });
+  if (sync) app.register(boardRoutes, { database, sync });
 
   const sockets = attachWebSockets(app.server, {
     routes: sync ? [echoRoute, sync.route] : [echoRoute],

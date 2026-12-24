@@ -1,4 +1,4 @@
-import { DatabaseLockedError, openDatabase } from '@mirro/db';
+import { DatabaseLockedError, deleteExpiredEvalBoards, openDatabase } from '@mirro/db';
 import { createLogger, createShutdown, loadDotEnv } from '@mirro/runtime';
 import { createSyncServer } from '@mirro/sync';
 import { buildApp, type ServerState } from './app';
@@ -69,6 +69,21 @@ try {
   fail((error as NodeJS.ErrnoException).code === 'EADDRINUSE' ? new PortInUseError(config.port) : error);
 }
 
+// Section 1: eval boards are deleted after 7 days. Checked at startup and then hourly.
+async function cleanUpEvalBoards(): Promise<void> {
+  try {
+    const deleted = await deleteExpiredEvalBoards(database.db);
+    for (const boardId of deleted) sync.forgetBoard(boardId);
+    if (deleted.length > 0) logger.info({ count: deleted.length }, 'deleted expired eval boards');
+  } catch (error) {
+    logger.warn({ err: error }, 'eval board cleanup failed; will try again in an hour');
+  }
+}
+await cleanUpEvalBoards();
+const evalCleanup = setInterval(() => void cleanUpEvalBoards(), 60 * 60 * 1000);
+evalCleanup.unref();
+if (config.evalMode) logger.info('EVAL_MODE is on: POST /api/eval/session creates test boards');
+
 const shutdown = createShutdown({
   logger,
   steps: [
@@ -80,6 +95,7 @@ const shutdown = createShutdown({
     },
     { name: 'close HTTP server', run: () => app.close() }, // stops accepting, waits for in-flight requests
     // Disconnect everyone, unload boards and store every pending update, before the database closes.
+    { name: 'stop eval cleanup', run: () => clearInterval(evalCleanup) },
     { name: 'store pending board updates', run: () => sync.close() },
     { name: 'close database', run: () => database.close() },
   ],

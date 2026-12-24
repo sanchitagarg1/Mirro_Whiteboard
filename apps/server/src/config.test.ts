@@ -15,6 +15,7 @@ describe('loadConfig', () => {
       webDistDir: './apps/web/dist',
       allowedOrigins: [],
       internalSecret: undefined,
+      evalMode: false,
     });
   });
 
@@ -52,6 +53,7 @@ describe('loadConfig', () => {
     ['DATABASE_URL', 'not a url'],
     ['ALLOWED_ORIGINS', 'https://ok.example,not-an-origin'],
     ['INTERNAL_SECRET', 'too-short'],
+    ['EVAL_MODE', 'perhaps'],
   ])('rejects %s=%s with a message naming the variable', (name, value) => {
     expect(() => loadConfig({ [name]: value })).toThrow(ConfigError);
     expect(() => loadConfig({ [name]: value })).toThrow(name);

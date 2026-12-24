@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fillSecrets } from './env-file.mjs';
+import { addNewSettings, fillSecrets } from './env-file.mjs';
 
 const generate = () => 'GENERATED';
 
@@ -27,5 +27,26 @@ describe('fillSecrets', () => {
     expect(fillSecrets('# INTERNAL_SECRET=\n', ['INTERNAL_SECRET'], generate).text).toBe(
       '# INTERNAL_SECRET=\nINTERNAL_SECRET=GENERATED\n',
     );
+  });
+});
+
+describe('addNewSettings', () => {
+  const example = '# comment\nPORT=4000\n# DATABASE_URL=\nEVAL_MODE=true\nINTERNAL_SECRET=\n';
+
+  it('appends settings the example sets and .env does not mention', () => {
+    expect(addNewSettings('PORT=5000\n', example)).toEqual({
+      text: 'PORT=5000\nEVAL_MODE=true\n',
+      added: ['EVAL_MODE'],
+    });
+  });
+
+  it('never touches a value the user set, or a setting they commented out', () => {
+    expect(addNewSettings('EVAL_MODE=false\nPORT=1\n', example).added).toEqual([]);
+    expect(addNewSettings('# EVAL_MODE=true\nPORT=1\n', example).added).toEqual([]);
+  });
+
+  it('leaves generated secrets to fillSecrets and ignores commented example lines', () => {
+    const { added } = addNewSettings('', example);
+    expect(added).toEqual(['PORT', 'EVAL_MODE']);
   });
 });

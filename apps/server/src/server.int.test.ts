@@ -42,6 +42,7 @@ describe(`HTTP app with a real database (${kind})`, () => {
       allowedOrigins: [],
       webDistDir: path.join(tempDir, 'no-web-build'),
       internalSecret: undefined,
+      evalMode: false,
     };
     app = buildApp({ config, logger, database, state });
     await app.ready();
@@ -161,6 +162,47 @@ describe(`server process (${kind})`, () => {
     expect(server.output()).toContain('Invalid configuration');
     expect(server.output()).toContain('PORT');
   });
+
+  it('keeps an acknowledged write when the server is killed right after answering (section 8)', async () => {
+    const port = await freePort();
+    const env = { PORT: String(port), PGLITE_DIR: 'pglite-restart', EVAL_MODE: 'true' };
+    const first = startServer(env);
+    let boardId: string;
+    let token: string;
+    let objectId: string;
+    try {
+      await waitForHttp(`http://127.0.0.1:${port}/readyz`, first.exitCode);
+      const session = (await (await fetch(`http://127.0.0.1:${port}/api/eval/session`, { method: 'POST' })).json()) as {
+        board_id: string;
+        editor_token: string;
+      };
+      boardId = session.board_id;
+      token = session.editor_token;
+      const created = await fetch(`http://127.0.0.1:${port}/api/boards/${boardId}/objects`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'sticky', x: 1, y: 2, w: 3, h: 4, text: 'survives a crash' }),
+      });
+      expect(created.status).toBe(200);
+      objectId = ((await created.json()) as { id: string }).id;
+    } finally {
+      first.child.kill('SIGKILL'); // no shutdown handler runs: only what was acknowledged as stored can survive
+      await first.exitCode;
+    }
+
+    const second = startServer(env);
+    try {
+      await waitForHttp(`http://127.0.0.1:${port}/readyz`, second.exitCode);
+      const listed = await fetch(`http://127.0.0.1:${port}/api/boards/${boardId}/objects`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const { objects } = (await listed.json()) as { objects: unknown[] };
+      expect(objects).toContainEqual(expect.objectContaining({ id: objectId, text: 'survives a crash' }));
+    } finally {
+      second.child.kill();
+      await second.exitCode;
+    }
+  });
 });
 
 function freePort(): Promise<number> {
@@ -207,6 +249,7 @@ describe(`live sync on the shared port (${kind})`, () => {
       allowedOrigins: [],
       webDistDir: path.join(tempDir, 'none'),
       internalSecret: undefined,
+      evalMode: false,
     };
     app = buildApp({ config, logger, database, state: { shuttingDown: false }, sync });
     await app.listen({ host: '127.0.0.1', port: 0 });

@@ -79,7 +79,11 @@ export const objectPatchSchema = z
     to: objectRef.optional(),
     locked: z.boolean().optional(),
   })
-  .refine((patch) => Object.keys(patch).length > 0, 'nothing to change: send at least one field')
+  .refine((patch) => Object.keys(patch).length > 0, {
+    message: 'nothing to change: send at least one field',
+    // Only when nothing else is wrong: `{"id": "x"}` should report the forbidden key, not also "nothing to change".
+    when: (payload) => payload.issues.length === 0,
+  })
   .superRefine(sizeRule);
 
 export type ObjectPatch = z.output<typeof objectPatchSchema>;

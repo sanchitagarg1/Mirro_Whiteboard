@@ -2,9 +2,9 @@
 
 A realtime collaborative whiteboard with an AI facilitator.
 
-> **Status:** early build (phase P0, the skeleton). What runs today: the server, worker and web app with one
-> command, the database, health checks, a WebSocket echo, a status page, and a public share link. The board itself
-> arrives in phase P2.
+> **Status:** early build (phase P1, core sync). What runs today: the server, worker and web app with one command,
+> the database, live board documents over WebSockets with roles, the section 1 test API, and a public share link.
+> The canvas itself arrives in phase P2.
 
 ## Run it
 
@@ -42,6 +42,31 @@ uptime guarantee and allow at most 200 requests in flight; if the link stops wor
 **Alternative to Cloudflare: ngrok.** It needs a free account. Install ngrok, run
 `ngrok config add-authtoken <token from https://dashboard.ngrok.com>`, then `npm start` and in another terminal
 `ngrok http 4000`. One tunnel is enough because everything is on port 4000.
+
+## Test API (eval mode)
+
+With `EVAL_MODE=true` (the default in `.env.example`), `POST /api/eval/session` creates a board with four users and
+returns a token for each role. The tokens work for the REST API and the WebSocket. Eval boards are deleted after
+7 days. Example (Git Bash, macOS or Linux; the server from `npm start` on port 4000):
+
+```sh
+curl -s -X POST http://localhost:4000/api/eval/session
+# {"board_id":"…","owner_token":"mev_…","editor_token":"mev_…","commenter_token":"mev_…","viewer_token":"mev_…"}
+
+curl -s -X POST http://localhost:4000/api/boards/<board_id>/objects \
+  -H "Authorization: Bearer <editor_token>" -H "Content-Type: application/json" \
+  -d '{"type":"sticky","x":10,"y":20,"w":120,"h":80,"text":"hello"}'
+# {"id":"…"}
+
+curl -s -X PATCH http://localhost:4000/api/boards/<board_id>/objects/<id> \
+  -H "Authorization: Bearer <owner_token>" -H "Content-Type: application/json" -d '{"x":500}'
+
+curl -s http://localhost:4000/api/boards/<board_id>/objects -H "Authorization: Bearer <viewer_token>"
+# {"objects":[{"id":"…","type":"sticky","x":500,"y":20,"w":120,"h":80,"text":"hello",…}]}
+```
+
+Status codes: 401 missing or bad token, 403 a viewer or commenter tried to write, 404 unknown board or object,
+400 invalid input (the response names the bad field). A write is answered only after it is stored in the database.
 
 ## Configuration
 

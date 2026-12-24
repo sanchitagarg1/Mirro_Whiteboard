@@ -31,20 +31,44 @@ export function fillSecrets(text, keys = GENERATED_SECRETS, generate = newSecret
   return { text: result, filled };
 }
 
-/** Creates `.env` from `.env.example` if needed, then fills missing secrets. Returns what it did. */
+/**
+ * Pure part, unit-tested: settings that `.env.example` sets (uncommented) but `.env` does not mention at all are
+ * appended with the example's value. A `.env` created before a setting existed thus gets it on the next run,
+ * while a value the user set (or commented out on purpose) is never touched.
+ */
+export function addNewSettings(envText, exampleText) {
+  const mentioned = new Set([...envText.matchAll(/^\s*#?\s*([A-Z][A-Z0-9_]*)=/gm)].map((match) => match[1]));
+  const added = [];
+  let result = envText;
+  for (const match of exampleText.matchAll(/^([A-Z][A-Z0-9_]*)=(.*)$/gm)) {
+    const [line, key] = match;
+    if (mentioned.has(key) || GENERATED_SECRETS.includes(key)) continue;
+    result = `${result.replace(/\n*$/, '\n')}${line}\n`;
+    added.push(key);
+  }
+  return { text: result, added };
+}
+
+/** Creates `.env` from `.env.example` if needed, adds new settings, then fills missing secrets. */
 export function ensureEnvFile(root = repoRoot) {
   const envPath = path.join(root, '.env');
+  const examplePath = path.join(root, '.env.example');
   const created = !existsSync(envPath);
-  if (created) copyFileSync(path.join(root, '.env.example'), envPath);
-  const { text, filled } = fillSecrets(readFileSync(envPath, 'utf8'));
-  if (filled.length > 0) writeFileSync(envPath, text);
-  return { envPath, created, filled };
+  if (created) copyFileSync(examplePath, envPath);
+  const original = readFileSync(envPath, 'utf8');
+  const { text: withNew, added } = created
+    ? { text: original, added: [] }
+    : addNewSettings(original, readFileSync(examplePath, 'utf8'));
+  const { text, filled } = fillSecrets(withNew);
+  if (text !== original) writeFileSync(envPath, text);
+  return { envPath, created, added, filled };
 }
 
 /** Same, with a one-line note for the terminal. */
 export function ensureEnv(root = repoRoot) {
-  const { created, filled } = ensureEnvFile(root);
+  const { created, added, filled } = ensureEnvFile(root);
   if (created) console.log('[setup] created .env from .env.example (edit it to change settings)');
+  if (added.length > 0) console.log(`[setup] added new settings to .env: ${added.join(', ')}`);
   if (filled.length > 0) console.log(`[setup] generated ${filled.join(', ')} in .env`);
 }
 

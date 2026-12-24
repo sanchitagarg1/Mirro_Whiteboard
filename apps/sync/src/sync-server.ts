@@ -197,8 +197,32 @@ export function createSyncServer({ database, logger, flushDelayMs }: SyncServerO
     openBoard(boardId: string, context: Partial<SyncContext> = {}) {
       return hocuspocus.openDirectConnection(boardId, context as SyncContext);
     },
+    /**
+     * Runs `work` on a board's live document (loading it if needed) for a server-side reader or writer: the REST
+     * API, the AI worker. Writers then `await stored(boardId)` before acknowledging.
+     *
+     * The board is released in the background: with `unloadImmediately: false` Hocuspocus resolves `disconnect` only
+     * after its 2 s store debounce, and the board should stay warm for the next request anyway. If nobody uses it
+     * after that, it unloads, and unloading flushes it.
+     */
+    async withBoard<T>(boardId: string, context: Partial<SyncContext>, work: (document: Y.Doc) => T): Promise<T> {
+      const connection = await hocuspocus.openDirectConnection(boardId, context as SyncContext);
+      try {
+        if (!connection.document) throw new Error(`board ${boardId} could not be opened`);
+        return work(connection.document);
+      } finally {
+        connection
+          .disconnect({ unloadImmediately: false })
+          .catch((error: unknown) => log.warn({ err: error, boardId }, 'releasing a board failed'));
+      }
+    },
     stored(boardId: string): Promise<void> {
       return updateLog.flushed(boardId);
+    },
+    /** A board was deleted (expired eval board): disconnect its clients and stop trying to store its updates. */
+    forgetBoard(boardId: string): void {
+      hocuspocus.closeConnections(boardId);
+      updateLog.discard(boardId);
     },
     /**
      * Shutdown (section 3: "clean shutdown that saves pending edits"). Pending updates are stored FIRST, so
