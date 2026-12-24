@@ -1,5 +1,6 @@
 import { DatabaseLockedError, openDatabase } from '@mirro/db';
 import { createLogger, createShutdown, loadDotEnv } from '@mirro/runtime';
+import { createSyncServer } from '@mirro/sync';
 import { buildApp, type ServerState } from './app';
 import { ConfigError, loadConfig } from './config';
 import { assertPortFree, PortInUseError } from './port';
@@ -58,7 +59,8 @@ try {
 }
 
 const state: ServerState = { shuttingDown: false };
-const app = buildApp({ config, logger, database, state });
+const sync = createSyncServer({ database, logger });
+const app = buildApp({ config, logger, database, state, sync });
 
 try {
   await app.listen({ host: config.host, port: config.port });
@@ -77,7 +79,8 @@ const shutdown = createShutdown({
       },
     },
     { name: 'close HTTP server', run: () => app.close() }, // stops accepting, waits for in-flight requests
-    // P1 adds: flush pending Yjs updates to the database, before it closes.
+    // Disconnect everyone, unload boards and store every pending update, before the database closes.
+    { name: 'store pending board updates', run: () => sync.close() },
     { name: 'close database', run: () => database.close() },
   ],
 });

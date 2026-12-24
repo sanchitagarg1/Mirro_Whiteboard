@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Database } from '@mirro/db';
 import type { Logger } from '@mirro/runtime';
+import type { SyncServer } from '@mirro/sync';
 import Fastify from 'fastify';
 import type { Config } from './config';
 import { echoRoute } from './echo';
@@ -18,6 +19,8 @@ export interface AppDeps {
   logger: Logger;
   database: Database;
   state: ServerState;
+  /** The live document server. Optional so tests of other parts can run without it. */
+  sync?: SyncServer;
 }
 
 const READY_CHECK_TIMEOUT_MS = 2_000;
@@ -26,7 +29,7 @@ const READY_CHECK_TIMEOUT_MS = 2_000;
  * Builds the HTTP app without listening, so tests can call it with `app.inject()`.
  * One server, one port: health checks, WebSocket endpoints, and the built web app. The API (P1) is added here.
  */
-export function buildApp({ config, logger, database, state }: AppDeps) {
+export function buildApp({ config, logger, database, state, sync }: AppDeps) {
   const app = Fastify({
     loggerInstance: logger,
     // Behind a tunnel or load balancer, X-Forwarded-For/-Proto/-Host carry the real client IP, scheme and host.
@@ -55,7 +58,7 @@ export function buildApp({ config, logger, database, state }: AppDeps) {
   registerInternalRoutes(app, config.internalSecret);
 
   const sockets = attachWebSockets(app.server, {
-    routes: [echoRoute],
+    routes: sync ? [echoRoute, sync.route] : [echoRoute],
     logger,
     trustProxy: config.trustProxy,
     allowedOrigins: config.allowedOrigins,

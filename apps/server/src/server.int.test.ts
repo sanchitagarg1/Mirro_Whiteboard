@@ -1,14 +1,19 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import net from 'node:net';
+import net, { type AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { type Database, openDatabase } from '@mirro/db';
+import { HocuspocusProvider } from '@hocuspocus/provider';
+import { createEvalSession, type Database, openDatabase } from '@mirro/db';
 import { createLogger } from '@mirro/runtime';
+import { WS_PATHS } from '@mirro/shared';
+import { createSyncServer, type SyncServer } from '@mirro/sync';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
+import * as Y from 'yjs';
 import { type App, buildApp, type ServerState } from './app';
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL || undefined;
@@ -183,3 +188,71 @@ async function waitForHttp(url: string, exited: Promise<number | null>, timeoutM
   }
   throw new Error(`timed out waiting for ${url}`);
 }
+
+describe(`live sync on the shared port (${kind})`, () => {
+  let tempDir: string;
+  let database: Database;
+  let sync: SyncServer;
+  let app: App;
+  let base: string;
+
+  beforeAll(async () => {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), 'mirro-sync-app-'));
+    const logger = await createLogger({ logLevel: 'silent', logFormat: 'json' }, 'test');
+    database = await openDatabase({ databaseUrl: testDatabaseUrl, pgliteDir: path.join(tempDir, 'pglite'), logger });
+    await database.migrate();
+    sync = createSyncServer({ database, logger });
+    const config = {
+      trustProxy: true,
+      allowedOrigins: [],
+      webDistDir: path.join(tempDir, 'none'),
+      internalSecret: undefined,
+    };
+    app = buildApp({ config, logger, database, state: { shuttingDown: false }, sync });
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    base = `127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await sync?.close();
+    await database?.close();
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  function upgradeStatus(origin: string): Promise<number> {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://${base}${WS_PATHS.sync}`, { origin });
+      ws.once('open', () => {
+        ws.close();
+        resolve(101);
+      });
+      ws.once('unexpected-response', (_request, response) => resolve(response.statusCode ?? 0));
+      ws.once('error', reject);
+    });
+  }
+
+  it('serves /ws/sync with the same Origin rule as every socket', async () => {
+    expect(await upgradeStatus(`http://${base}`)).toBe(101);
+    expect(await upgradeStatus('https://evil.example')).toBe(403);
+  });
+
+  it('an eval token syncs a board through the real app', async () => {
+    const session = await createEvalSession(database.db);
+    const document = new Y.Doc();
+    const provider = new HocuspocusProvider({
+      url: `ws://${base}${WS_PATHS.sync}`,
+      name: session.boardId,
+      token: session.tokens.editor,
+      document,
+      WebSocketPolyfill: WebSocket,
+    });
+    try {
+      const deadline = Date.now() + 10_000;
+      while (!provider.isSynced && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(provider.isSynced).toBe(true);
+    } finally {
+      provider.destroy();
+    }
+  });
+});

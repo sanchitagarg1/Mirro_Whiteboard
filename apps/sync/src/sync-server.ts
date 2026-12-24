@@ -1,0 +1,244 @@
+import type { IncomingMessage } from 'node:http';
+import { Hocuspocus } from '@hocuspocus/server';
+import { appendBoardUpdate, type Database, loadBoardHistory, resolveBoardAccess } from '@mirro/db';
+import type { Logger } from '@mirro/runtime';
+import { canWriteDocument, getSchemaVersion, initBoard, type PresenceUser, type Role, WS_PATHS } from '@mirro/shared';
+import type { RawData, WebSocket } from 'ws';
+import * as Y from 'yjs';
+import { createUpdateLog } from './update-log';
+
+/** What a connection carries after authentication. Set by the server only. */
+export interface SyncContext {
+  user: PresenceUser;
+  role: Role;
+  boardId: string;
+}
+
+/** Same shape as the server's WebSocketRoute, declared here so this package does not depend on apps/server. */
+export interface SyncRoute {
+  path: string;
+  maxPayload: number;
+  onConnection(socket: WebSocket, request: IncomingMessage): void;
+}
+
+export interface SyncServerOptions {
+  database: Database;
+  logger: Logger;
+  /** Group-commit window for document updates (section 1: about 25 to 50 ms). */
+  flushDelayMs?: number;
+}
+
+/** Origin of updates replayed from the database while a board loads. They are already stored. */
+const LOAD_ORIGIN = Object.freeze({ source: 'mirro-storage' });
+/** Origin of changes the server makes on its own (marking a new board's schema version). */
+const SERVER_ORIGIN = Object.freeze({ source: 'mirro-server' });
+const BOARD_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * Refuses a connection. Hocuspocus sends `reason` to the client, and prints any hook error that has a message to
+ * the console; this one has none, so refusals are logged once, by us, as structured log lines.
+ */
+class SyncRefusal extends Error {
+  constructor(readonly reason: 'invalid-token' | 'board-not-found') {
+    super('');
+    this.name = 'SyncRefusal';
+  }
+}
+const KEEPALIVE_MS = 25_000;
+
+export type SyncServer = ReturnType<typeof createSyncServer>;
+
+/**
+ * The live document server (section 5), built on Hocuspocus v4 and attached to the shared HTTP port.
+ *
+ * - Authentication: the provider sends the Bearer token; it must belong to a member of the board (the document
+ *   name is the board id). The role decides the socket: owners and editors can write, viewers and commenters get a
+ *   read-only socket, and Hocuspocus drops every document update arriving on one.
+ * - Presence: the server overwrites `user` in every awareness state with the authenticated identity, and a socket
+ *   can only change or remove the awareness of Yjs clients it introduced itself. No impersonation.
+ * - Storage: a board loads as snapshot + updates. Every later update, from any source (sockets, the REST API, the
+ *   AI worker), goes through the update log: batched, stored, then acknowledged.
+ */
+export function createSyncServer({ database, logger, flushDelayMs }: SyncServerOptions) {
+  const log = logger.child({ module: 'sync' });
+  const updateLog = createUpdateLog({
+    append: (boardId, update) => appendBoardUpdate(database.db, boardId, update),
+    logger,
+    ...(flushDelayMs === undefined ? {} : { flushDelayMs }),
+  });
+  /** Per board: which socket introduced each Yjs client id in awareness. */
+  const awarenessOwners = new Map<string, Map<number, string>>();
+
+  const hocuspocus = new Hocuspocus<SyncContext>({
+    name: 'mirro',
+    quiet: true,
+
+    async onAuthenticate({ token, documentName, connectionConfig }) {
+      if (!BOARD_ID.test(documentName)) throw new SyncRefusal('board-not-found');
+      const result = await resolveBoardAccess(database.db, token, documentName);
+      if (result.status !== 'ok') {
+        log.info({ boardId: documentName, reason: result.status }, 'sync connection refused');
+        throw new SyncRefusal(result.status === 'bad_token' ? 'invalid-token' : 'board-not-found');
+      }
+      const { access } = result;
+      connectionConfig.readOnly = !canWriteDocument(access.role);
+      const context: SyncContext = {
+        user: { id: access.userId, name: access.name, color: access.color },
+        role: access.role,
+        boardId: access.boardId,
+      };
+      return context;
+    },
+
+    async connected({ context, documentName, socketId, connectionConfig }) {
+      log.info(
+        {
+          boardId: documentName,
+          userId: context.user.id,
+          role: context.role,
+          readOnly: connectionConfig.readOnly,
+          socketId,
+        },
+        'sync client joined',
+      );
+    },
+
+    async onLoadDocument({ document, documentName }) {
+      const started = performance.now();
+      const history = await loadBoardHistory(database.db, documentName);
+      document.transact(() => {
+        if (history.snapshot) Y.applyUpdate(document, history.snapshot);
+        for (const update of history.updates) Y.applyUpdate(document, update);
+      }, LOAD_ORIGIN);
+      // From here on every change is stored. Registered synchronously, so no update can be missed.
+      document.on('update', (update: Uint8Array, origin: unknown) => {
+        if (origin !== LOAD_ORIGIN) updateLog.enqueue(documentName, update);
+      });
+      if (getSchemaVersion(document) === undefined) initBoard(document, { origin: SERVER_ORIGIN });
+      log.info(
+        {
+          boardId: documentName,
+          snapshot: history.snapshot !== null,
+          updates: history.updates.length,
+          ms: Math.round(performance.now() - started),
+        },
+        'board loaded',
+      );
+    },
+
+    async beforeHandleAwareness({ context, documentName, socketId, states, removedClients }) {
+      if (context === undefined) return; // server-internal change
+      let owners = awarenessOwners.get(documentName);
+      if (!owners) {
+        owners = new Map();
+        awarenessOwners.set(documentName, owners);
+      }
+      for (const [clientId, state] of states) {
+        const owner = owners.get(clientId);
+        if (owner !== undefined && owner !== socketId) {
+          states.delete(clientId); // someone else's presence: not yours to change
+          continue;
+        }
+        owners.set(clientId, socketId);
+        state.user = context.user; // the server says who this is
+      }
+      for (const clientId of removedClients) {
+        if (owners.get(clientId) === socketId) owners.delete(clientId);
+        else removedClients.delete(clientId);
+      }
+    },
+
+    async onDisconnect({ documentName, socketId, context, clientsCount }) {
+      const owners = awarenessOwners.get(documentName);
+      if (owners) for (const [clientId, owner] of owners) if (owner === socketId) owners.delete(clientId);
+      log.info(
+        { boardId: documentName, userId: context?.user?.id, socketId, remaining: clientsCount },
+        'sync client left',
+      );
+    },
+
+    async beforeUnloadDocument({ documentName }) {
+      await updateLog.flush(documentName); // nothing may be lost when the last client leaves
+      awarenessOwners.delete(documentName);
+    },
+
+    async afterUnloadDocument({ documentName }) {
+      log.debug({ boardId: documentName }, 'board unloaded');
+    },
+  });
+
+  /** Bridges a `ws` socket to Hocuspocus, the same way Hocuspocus's own server does. */
+  const route: SyncRoute = {
+    path: WS_PATHS.sync,
+    maxPayload: 16 * 1024 * 1024, // a client returning from offline may send many edits at once
+    onConnection(socket, request) {
+      const client = hocuspocus.handleConnection(socket, toWebRequest(request));
+      // A ping keeps idle sockets open through tunnels and proxies; the pong counts as activity for Hocuspocus.
+      const keepAlive = setInterval(() => {
+        if (socket.readyState === socket.OPEN) socket.ping();
+      }, KEEPALIVE_MS);
+      socket.on('pong', () => client.touch());
+      socket.on('message', (data) => client.handleMessage(toBytes(data)));
+      socket.on('close', (code, reason) => {
+        clearInterval(keepAlive);
+        client.handleClose({ code, reason: reason.toString() });
+      });
+    },
+  };
+
+  return {
+    route,
+    hocuspocus,
+    updateLog,
+    /**
+     * Opens a board's live document for a server-side writer (the REST API, the AI worker in P5). Call the typed
+     * operations on `connection.document`, then await `stored(boardId)` before acknowledging.
+     */
+    openBoard(boardId: string, context: Partial<SyncContext> = {}) {
+      return hocuspocus.openDirectConnection(boardId, context as SyncContext);
+    },
+    stored(boardId: string): Promise<void> {
+      return updateLog.flushed(boardId);
+    },
+    /**
+     * Shutdown (section 3: "clean shutdown that saves pending edits"). Pending updates are stored FIRST, so
+     * durability never depends on unload hooks. Then everyone is disconnected and boards unload; Hocuspocus waits for
+     * every document to unload, which a server-side writer still holding a board would block, so that wait is
+     * bounded. Anything written meanwhile is stored at the end.
+     */
+    async close({ timeoutMs = 5_000 }: { timeoutMs?: number } = {}): Promise<void> {
+      await updateLog.flushAll();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timedOut = new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => resolve('timeout'), timeoutMs);
+      });
+      const result = await Promise.race([hocuspocus.destroy().then(() => 'done' as const), timedOut]);
+      clearTimeout(timer);
+      if (result === 'timeout') log.warn({ timeoutMs }, 'boards still open at shutdown; stored their changes anyway');
+      await updateLog.flushAll();
+    },
+  };
+}
+
+function toBytes(data: RawData): Uint8Array {
+  if (Array.isArray(data)) return new Uint8Array(Buffer.concat(data));
+  return data instanceof ArrayBuffer
+    ? new Uint8Array(data)
+    : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+}
+
+/** Hocuspocus v4 takes a web-standard Request. */
+function toWebRequest(request: IncomingMessage): Request {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(request.headers)) {
+    if (value === undefined) continue;
+    for (const item of Array.isArray(value) ? value : [value]) headers.append(name, item);
+  }
+  let url: URL;
+  try {
+    url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
+  } catch {
+    url = new URL('http://localhost/');
+  }
+  return new Request(url, { headers });
+}
