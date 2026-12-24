@@ -1,0 +1,529 @@
+import {
+  type BoardObject,
+  buildDisplayItem,
+  comparePaintOrder,
+  type DisplayItem,
+  getObject,
+  getObjects,
+  itemBounds,
+  observeObjects,
+  type Point,
+  type PresenceUser,
+  type Theme,
+  unionBounds,
+} from '@mirro/shared';
+import RBush from 'rbush';
+import type { BoardSession } from '../board/board-session';
+import {
+  type Camera,
+  centeredOnOrigin,
+  fitBounds,
+  panBy,
+  toScreen,
+  toWorld,
+  type Viewport,
+  visibleBounds,
+  zoomAt,
+} from './camera';
+import { paintItem } from './painter';
+import { TextCache } from './text-cache';
+
+type Layer = 'scene' | 'overlay' | 'cursors';
+interface IndexEntry {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  id: string;
+}
+
+const CURSOR_SEND_MS = 50; // at most 20 cursor updates per second
+const GRID_SPACING = 32;
+
+/**
+ * The board canvas (section 7). Framework-free: React only mounts it. Board objects and cursors live here, never in
+ * React state.
+ *
+ * - Three stacked canvases: scene (objects), overlay (selection and interaction, used from step 12), cursors.
+ * - Display items are rebuilt only for objects that changed (plus connectors attached to them) and kept in an
+ *   R-tree (rbush); a frame paints only what intersects the visible area.
+ * - Nothing is drawn unless something changed: each layer has a dirty flag and frames are scheduled on demand.
+ */
+export class CanvasView {
+  private camera: Camera = { x: 0, y: 0, zoom: 1 };
+  private viewport: Viewport = { width: 0, height: 0 };
+  private dpr = 1;
+  private theme: Theme = 'light';
+  private readonly canvases: Record<Layer, HTMLCanvasElement>;
+  private readonly contexts: Record<Layer, CanvasRenderingContext2D>;
+  private readonly dirty = new Set<Layer>();
+  private frameRequested = false;
+
+  private readonly objects = new Map<string, BoardObject>();
+  private readonly items = new Map<string, DisplayItem>();
+  private readonly entries = new Map<string, IndexEntry>();
+  private readonly tree = new RBush<IndexEntry>();
+  /** Object id -> connectors attached to it, so moving an object re-lays-out its connectors. */
+  private readonly attached = new Map<string, Set<string>>();
+  private readonly textCache = new TextCache();
+  private gridPattern: CanvasPattern | null = null;
+
+  private hasFittedOnce = false;
+  private spaceHeld = false;
+  private panning: { pointerId: number; last: Point } | null = null;
+  private lastCursorSent = 0;
+  private pendingCursor: Point | null | undefined;
+  private cursorTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly cameraListeners = new Set<() => void>();
+  private readonly countListeners = new Set<() => void>();
+  private readonly cleanups: Array<() => void> = [];
+
+  constructor(
+    private readonly host: HTMLElement,
+    private readonly session: BoardSession,
+  ) {
+    this.canvases = {
+      scene: this.addCanvas('scene'),
+      overlay: this.addCanvas('overlay'),
+      cursors: this.addCanvas('cursors'),
+    };
+    this.contexts = {
+      scene: this.context('scene'),
+      overlay: this.context('overlay'),
+      cursors: this.context('cursors'),
+    };
+
+    const dark = window.matchMedia('(prefers-color-scheme: dark)');
+    this.theme = dark.matches ? 'dark' : 'light';
+    const onTheme = () => {
+      this.theme = dark.matches ? 'dark' : 'light';
+      this.gridPattern = null;
+      this.invalidate('scene', 'cursors');
+    };
+    dark.addEventListener('change', onTheme);
+    this.cleanups.push(() => dark.removeEventListener('change', onTheme));
+
+    const resize = new ResizeObserver(() => this.resize());
+    resize.observe(host);
+    this.cleanups.push(() => resize.disconnect());
+    this.resize();
+
+    this.loadAll();
+    this.cleanups.push(observeObjects(session.doc, (ids) => this.applyChanges(ids)));
+    this.cleanups.push(session.subscribe(() => this.fitOnFirstSync()));
+    const awareness = session.provider.awareness;
+    const onAwareness = () => this.invalidate('cursors');
+    awareness?.on('change', onAwareness);
+    this.cleanups.push(() => awareness?.off('change', onAwareness));
+
+    this.listen(host, 'wheel', this.onWheel, { passive: false });
+    this.listen(host, 'pointerdown', this.onPointerDown);
+    this.listen(host, 'pointermove', this.onPointerMove);
+    this.listen(host, 'pointerup', this.onPointerUp);
+    this.listen(host, 'pointercancel', this.onPointerUp);
+    this.listen(host, 'pointerleave', () => this.sendCursor(null));
+    this.listen(host, 'keydown', this.onKeyDown);
+    this.listen(host, 'keyup', this.onKeyUp);
+    this.listen(window, 'blur', () => {
+      this.spaceHeld = false;
+      this.updateCursorStyle();
+    });
+    this.fitOnFirstSync();
+  }
+
+  // --- public API -------------------------------------------------------------------------------------------
+
+  getCamera = (): Camera => this.camera;
+  subscribeCamera = (listener: () => void) => this.subscribeTo(this.cameraListeners, listener);
+  getObjectCount = (): number => this.objects.size;
+  subscribeObjectCount = (listener: () => void) => this.subscribeTo(this.countListeners, listener);
+
+  zoomBy(factor: number): void {
+    this.setCamera(zoomAt(this.camera, { x: this.viewport.width / 2, y: this.viewport.height / 2 }, factor));
+  }
+
+  resetZoom(): void {
+    this.zoomBy(1 / this.camera.zoom);
+  }
+
+  /** Shows every object (or the origin of an empty board). */
+  zoomToFit(): void {
+    const bounds = unionBounds([...this.items.values()].map(itemBounds));
+    this.setCamera(bounds ? fitBounds(bounds, this.viewport) : centeredOnOrigin(this.viewport));
+  }
+
+  destroy(): void {
+    for (const cleanup of this.cleanups) cleanup();
+    clearTimeout(this.cursorTimer);
+    this.sendCursor(null);
+    for (const canvas of Object.values(this.canvases)) canvas.remove();
+  }
+
+  // --- document -> display items -----------------------------------------------------------------------------
+
+  private loadAll(): void {
+    for (const object of getObjects(this.session.doc)) this.objects.set(object.id, object);
+    for (const object of this.objects.values()) this.trackAttachments(object, undefined);
+    const fresh: IndexEntry[] = [];
+    for (const object of this.objects.values()) {
+      const item = buildDisplayItem(object, this.objects);
+      this.items.set(object.id, item);
+      const entry = { ...itemBounds(item), id: object.id };
+      this.entries.set(object.id, entry);
+      fresh.push(entry);
+    }
+    this.tree.load(fresh); // bulk-load: much faster than inserting one by one
+    this.emit(this.countListeners);
+    this.invalidate('scene');
+  }
+
+  private applyChanges(ids: ReadonlySet<string>): void {
+    const relayout = new Set<string>();
+    let framesChanged = false;
+    for (const id of ids) {
+      const before = this.objects.get(id);
+      const after = getObject(this.session.doc, id);
+      if (after) this.objects.set(id, after);
+      else this.objects.delete(id);
+      this.trackAttachments(after, before);
+      relayout.add(id);
+      for (const connector of this.attached.get(id) ?? []) relayout.add(connector);
+      if (before?.type === 'frame' || after?.type === 'frame' || before?.parentId !== after?.parentId)
+        framesChanged = true;
+    }
+    // A frame's depth depends on its parents: re-lay-out all frames when the frame tree may have changed.
+    if (framesChanged) for (const object of this.objects.values()) if (object.type === 'frame') relayout.add(object.id);
+
+    for (const id of relayout) {
+      const old = this.entries.get(id);
+      if (old) this.tree.remove(old);
+      this.entries.delete(id);
+      this.items.delete(id);
+      const object = this.objects.get(id);
+      if (!object) continue;
+      const item = buildDisplayItem(object, this.objects);
+      this.items.set(id, item);
+      const entry = { ...itemBounds(item), id };
+      this.entries.set(id, entry);
+      this.tree.insert(entry);
+    }
+    this.emit(this.countListeners);
+    this.invalidate('scene');
+  }
+
+  private trackAttachments(after: BoardObject | undefined, before: BoardObject | undefined): void {
+    const detach = (target: string | null, connector: string) => {
+      if (target) this.attached.get(target)?.delete(connector);
+    };
+    const attach = (target: string | null, connector: string) => {
+      if (!target) return;
+      let set = this.attached.get(target);
+      if (!set) {
+        set = new Set();
+        this.attached.set(target, set);
+      }
+      set.add(connector);
+    };
+    if (before?.type === 'connector') {
+      detach(before.from, before.id);
+      detach(before.to, before.id);
+    }
+    if (after?.type === 'connector') {
+      attach(after.from, after.id);
+      attach(after.to, after.id);
+    }
+  }
+
+  private fitOnFirstSync(): void {
+    if (this.hasFittedOnce || this.session.getSnapshot().state !== 'live' || this.viewport.width === 0) return;
+    this.hasFittedOnce = true;
+    this.zoomToFit();
+  }
+
+  // --- painting ------------------------------------------------------------------------------------------------
+
+  private invalidate(...layers: Layer[]): void {
+    for (const layer of layers) this.dirty.add(layer);
+    if (this.frameRequested) return;
+    this.frameRequested = true;
+    requestAnimationFrame(() => this.frame());
+  }
+
+  private frame(): void {
+    this.frameRequested = false;
+    const started = performance.now();
+    if (this.dirty.has('scene')) this.paintScene();
+    if (this.dirty.has('overlay')) this.clear('overlay');
+    if (this.dirty.has('cursors')) this.paintCursors();
+    this.dirty.clear();
+    this.host.dataset.frameMs = (performance.now() - started).toFixed(2);
+  }
+
+  private paintScene(): void {
+    const ctx = this.contexts.scene;
+    this.clear('scene');
+    this.paintGrid(ctx);
+    const { zoom } = this.camera;
+    ctx.setTransform(
+      this.dpr * zoom,
+      0,
+      0,
+      this.dpr * zoom,
+      -this.camera.x * zoom * this.dpr,
+      -this.camera.y * zoom * this.dpr,
+    );
+
+    const view = visibleBounds(this.camera, this.viewport);
+    const margin = 32 / zoom;
+    const visible = this.tree
+      .search({
+        minX: view.minX - margin,
+        minY: view.minY - margin,
+        maxX: view.maxX + margin,
+        maxY: view.maxY + margin,
+      })
+      .map((entry) => this.items.get(entry.id))
+      .filter((item): item is DisplayItem => item !== undefined)
+      .sort(comparePaintOrder);
+    const pc = { ctx, zoom, theme: this.theme, text: this.textCache };
+    for (const item of visible) paintItem(pc, item);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.host.dataset.rendered = String(visible.length);
+  }
+
+  /** A dot grid drawn with one pattern fill, cheap at any zoom. Dots thin out as you zoom out. */
+  private paintGrid(ctx: CanvasRenderingContext2D): void {
+    let spacing = GRID_SPACING * this.camera.zoom;
+    while (spacing < 14) spacing *= 2;
+    const tile = Math.max(1, Math.round(spacing * this.dpr));
+    if (!this.gridPattern || this.gridPattern.tileSize !== tile) {
+      const canvas = document.createElement('canvas');
+      canvas.width = tile;
+      canvas.height = tile;
+      const tileCtx = canvas.getContext('2d');
+      if (!tileCtx) return;
+      tileCtx.fillStyle = this.theme === 'dark' ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.13)';
+      tileCtx.fillRect(0, 0, Math.max(1, this.dpr * 1.5), Math.max(1, this.dpr * 1.5));
+      const pattern = ctx.createPattern(canvas, 'repeat');
+      if (!pattern) return;
+      this.gridPattern = Object.assign(pattern, { tileSize: tile });
+    }
+    const offsetX = (-this.camera.x * this.camera.zoom * this.dpr) % tile;
+    const offsetY = (-this.camera.y * this.camera.zoom * this.dpr) % tile;
+    this.gridPattern.setTransform(new DOMMatrix([1, 0, 0, 1, offsetX, offsetY]));
+    ctx.fillStyle = this.gridPattern;
+    ctx.fillRect(0, 0, this.canvases.scene.width, this.canvases.scene.height);
+  }
+
+  /** Other people's cursors, with their name in their colour (identity set by the server). */
+  private paintCursors(): void {
+    const ctx = this.contexts.cursors;
+    this.clear('cursors');
+    const awareness = this.session.provider.awareness;
+    if (!awareness) return;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    let drawn = 0;
+    awareness.getStates().forEach((state, clientId) => {
+      if (clientId === awareness.clientID) return;
+      const cursor = state.cursor as Point | null | undefined;
+      const user = state.user as PresenceUser | undefined;
+      if (!cursor || !user || !Number.isFinite(cursor.x) || !Number.isFinite(cursor.y)) return;
+      const p = toScreen(this.camera, cursor);
+      if (p.x < -50 || p.y < -50 || p.x > this.viewport.width + 50 || p.y > this.viewport.height + 50) return;
+      drawn += 1;
+      ctx.fillStyle = user.color;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.x + 3, p.y + 16);
+      ctx.lineTo(p.x + 7.5, p.y + 11);
+      ctx.lineTo(p.x + 14, p.y + 11);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = `600 12px system-ui, -apple-system, "Segoe UI", sans-serif`;
+      const width = ctx.measureText(user.name).width;
+      ctx.beginPath();
+      ctx.roundRect(p.x + 12, p.y + 16, width + 12, 20, 6);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      ctx.fillText(user.name, p.x + 18, p.y + 26);
+    });
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.host.dataset.cursors = String(drawn);
+  }
+
+  private clear(layer: Layer): void {
+    const canvas = this.canvases[layer];
+    const ctx = this.contexts[layer];
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+
+  // --- camera and input --------------------------------------------------------------------------------------
+
+  private setCamera(camera: Camera): void {
+    this.camera = camera;
+    this.host.dataset.zoom = camera.zoom.toFixed(4);
+    this.host.dataset.cameraX = camera.x.toFixed(2);
+    this.host.dataset.cameraY = camera.y.toFixed(2);
+    this.emit(this.cameraListeners);
+    this.invalidate('scene', 'cursors');
+  }
+
+  private resize(): void {
+    const rect = this.host.getBoundingClientRect();
+    this.dpr = window.devicePixelRatio || 1;
+    this.viewport = { width: rect.width, height: rect.height };
+    for (const canvas of Object.values(this.canvases)) {
+      canvas.width = Math.max(1, Math.round(rect.width * this.dpr));
+      canvas.height = Math.max(1, Math.round(rect.height * this.dpr));
+    }
+    this.gridPattern = null;
+    if (!this.hasFittedOnce) this.setCamera(centeredOnOrigin(this.viewport));
+    this.fitOnFirstSync();
+    this.invalidate('scene', 'overlay', 'cursors');
+  }
+
+  private pointerPosition(event: { clientX: number; clientY: number }): Point {
+    const rect = this.host.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
+  /** Wheel pans; Ctrl/Cmd + wheel (and trackpad pinch, which browsers report that way) zooms at the pointer. */
+  private onWheel = (event: WheelEvent) => {
+    event.preventDefault(); // keep the page itself from scrolling or zooming
+    const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.viewport.height : 1;
+    if (event.ctrlKey || event.metaKey) {
+      const delta = Math.max(-50, Math.min(50, event.deltaY * scale));
+      this.setCamera(zoomAt(this.camera, this.pointerPosition(event), Math.exp(-delta * 0.01)));
+    } else {
+      this.setCamera(panBy(this.camera, event.deltaX * scale, event.deltaY * scale));
+    }
+  };
+
+  private onPointerDown = (event: PointerEvent) => {
+    if (event.button === 1 || (event.button === 0 && this.spaceHeld)) {
+      event.preventDefault();
+      this.host.setPointerCapture(event.pointerId);
+      this.panning = { pointerId: event.pointerId, last: { x: event.clientX, y: event.clientY } };
+      this.updateCursorStyle();
+    }
+  };
+
+  private onPointerMove = (event: PointerEvent) => {
+    if (this.panning && event.pointerId === this.panning.pointerId) {
+      const dx = event.clientX - this.panning.last.x;
+      const dy = event.clientY - this.panning.last.y;
+      this.panning.last = { x: event.clientX, y: event.clientY };
+      this.setCamera(panBy(this.camera, -dx, -dy));
+    }
+    if (event.pointerType !== 'touch') this.sendCursor(toWorld(this.camera, this.pointerPosition(event)));
+  };
+
+  private onPointerUp = (event: PointerEvent) => {
+    if (this.panning?.pointerId === event.pointerId) {
+      this.panning = null;
+      this.updateCursorStyle();
+    }
+  };
+
+  private onKeyDown = (event: KeyboardEvent) => {
+    if (event.code === 'Space' && !event.repeat) {
+      event.preventDefault();
+      this.spaceHeld = true;
+      this.updateCursorStyle();
+    }
+    const mod = event.ctrlKey || event.metaKey;
+    if (mod && (event.key === '=' || event.key === '+')) {
+      event.preventDefault();
+      this.zoomBy(1.25);
+    } else if (mod && event.key === '-') {
+      event.preventDefault();
+      this.zoomBy(0.8);
+    } else if (mod && event.key === '0') {
+      event.preventDefault();
+      this.resetZoom();
+    } else if (event.shiftKey && event.code === 'Digit1') {
+      event.preventDefault();
+      this.zoomToFit();
+    }
+  };
+
+  private onKeyUp = (event: KeyboardEvent) => {
+    if (event.code === 'Space') {
+      this.spaceHeld = false;
+      this.updateCursorStyle();
+    }
+  };
+
+  private updateCursorStyle(): void {
+    this.host.style.cursor = this.panning ? 'grabbing' : this.spaceHeld ? 'grab' : '';
+  }
+
+  /** Publishes our cursor in board coordinates, at most every 50 ms; the last position is always sent. */
+  private sendCursor(point: Point | null): void {
+    this.pendingCursor = point;
+    const wait = CURSOR_SEND_MS - (performance.now() - this.lastCursorSent);
+    if (wait > 0) {
+      this.cursorTimer ??= setTimeout(() => {
+        this.cursorTimer = undefined;
+        this.flushCursor();
+      }, wait);
+      return;
+    }
+    this.flushCursor();
+  }
+
+  private flushCursor(): void {
+    if (this.pendingCursor === undefined) return;
+    const point = this.pendingCursor;
+    this.pendingCursor = undefined;
+    this.lastCursorSent = performance.now();
+    this.session.provider.setAwarenessField('cursor', point && { x: Math.round(point.x), y: Math.round(point.y) });
+  }
+
+  // --- plumbing ------------------------------------------------------------------------------------------------
+
+  private addCanvas(layer: Layer): HTMLCanvasElement {
+    const canvas = document.createElement('canvas');
+    canvas.className = `layer layer-${layer}`;
+    canvas.setAttribute('aria-hidden', 'true'); // the hidden object list describes the board for assistive tech
+    this.host.append(canvas);
+    return canvas;
+  }
+
+  private context(layer: Layer): CanvasRenderingContext2D {
+    const ctx = this.canvases[layer].getContext('2d', { alpha: true });
+    if (!ctx) throw new Error('This browser cannot draw on a canvas.');
+    return ctx;
+  }
+
+  private listen<K extends string>(
+    target: EventTarget,
+    type: K,
+    handler: (event: never) => void,
+    options?: AddEventListenerOptions,
+  ): void {
+    target.addEventListener(type, handler as EventListener, options);
+    this.cleanups.push(() => target.removeEventListener(type, handler as EventListener, options));
+  }
+
+  private subscribeTo(set: Set<() => void>, listener: () => void): () => void {
+    set.add(listener);
+    return () => set.delete(listener);
+  }
+
+  private emit(set: Set<() => void>): void {
+    for (const listener of set) listener();
+  }
+}
+
+declare global {
+  interface CanvasPattern {
+    tileSize?: number;
+  }
+}

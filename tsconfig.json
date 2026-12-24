@@ -2,7 +2,9 @@
   // Type-checks root-level config files only. Each workspace has its own tsconfig.json.
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "types": ["node"]
+    "types": ["node"],
+    // e2e tests run some code inside the browser (page.evaluate)
+    "lib": ["es2023", "dom", "dom.iterable"]
   },
   "include": ["vitest.config.ts", "vitest.int.config.ts", "scripts/smoke.ts", "playwright.config.ts", "e2e"]
 }

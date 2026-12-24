@@ -14,12 +14,14 @@
     "@hocuspocus/provider": "^4.11.0",
     "@mirro/shared": "*",
     "qrcode": "^1.5.4",
+    "rbush": "^4.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "yjs": "^13.6.33"
   },
   "devDependencies": {
     "@types/qrcode": "^1.5.6",
+    "@types/rbush": "^4.0.0",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^5.2.0",

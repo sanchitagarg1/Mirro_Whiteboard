@@ -1,5 +1,5 @@
-import { getObjects } from '@mirro/shared';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { BoardCanvas } from '../canvas/BoardCanvas';
 import { ApiError, api, type Me } from '../lib/api';
 import { boardToken, forgetBoardToken, urlToken } from '../lib/url-token';
 import { mountAccessibleList } from './accessible-list';
@@ -90,18 +90,8 @@ function BoardView({ boardId, token, me }: { boardId: string; token: string; me:
       </header>
 
       <main className="board-stage">
-        <section className="empty-state" aria-live="polite">
-          <h1>Board connected</h1>
-          <p>
-            {session ? <ObjectCount session={session} /> : 'Loading…'} The canvas that draws them arrives in the next
-            build step.
-          </p>
-          <p className="muted">
-            {me.canEdit
-              ? 'You can edit this board. Changes made through the API appear here live.'
-              : `As a ${me.role} you can see everything but not change the board.`}
-          </p>
-        </section>
+        <h1 className="visually-hidden">Board {boardId}</h1>
+        {session && <BoardCanvas session={session} canEdit={me.canEdit} />}
       </main>
 
       <ul ref={listRef} className="visually-hidden" aria-label="Objects on this board" data-testid="board-objects" />
@@ -122,21 +112,6 @@ function ConnectionBadge({ session }: { session: BoardSession }) {
   return (
     <span className={`pill pill-${snapshot.state}`} role="status" data-state={snapshot.state}>
       {STATE_LABEL[snapshot.state]}
-    </span>
-  );
-}
-
-function ObjectCount({ session }: { session: BoardSession }) {
-  const count = useSyncExternalStore(
-    (onChange) => {
-      session.doc.on('update', onChange);
-      return () => session.doc.off('update', onChange);
-    },
-    () => getObjects(session.doc).length,
-  );
-  return (
-    <span data-testid="object-count">
-      {count === 0 ? 'No objects yet.' : `${count} object${count === 1 ? '' : 's'} on this board.`}
     </span>
   );
 }
