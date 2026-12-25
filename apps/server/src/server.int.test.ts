@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HocuspocusProvider } from '@hocuspocus/provider';
 import { createEvalSession, type Database, openDatabase } from '@mirro/db';
 import { createLogger } from '@mirro/runtime';
-import { WS_PATHS } from '@mirro/shared';
+import { createObject, WS_PATHS } from '@mirro/shared';
 import { createSyncServer, type SyncServer } from '@mirro/sync';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
@@ -203,6 +203,61 @@ describe(`server process (${kind})`, () => {
       await second.exitCode;
     }
   });
+  // Windows has no POSIX signals (child.kill always terminates abruptly), so this runs on Linux and macOS (CI).
+  it.skipIf(process.platform === 'win32')(
+    'stores an edit made over a socket when SIGTERM arrives right after the server received it',
+    async () => {
+      const port = await freePort();
+      const env = { PORT: String(port), PGLITE_DIR: 'pglite-sigterm', EVAL_MODE: 'true' };
+      const first = startServer(env);
+      let session: { board_id: string; editor_token: string };
+      try {
+        await waitForHttp(`http://127.0.0.1:${port}/readyz`, first.exitCode);
+        session = (await (await fetch(`http://127.0.0.1:${port}/api/eval/session`, { method: 'POST' })).json()) as {
+          board_id: string;
+          editor_token: string;
+        };
+        const document = new Y.Doc();
+        const provider = new HocuspocusProvider({
+          url: `ws://127.0.0.1:${port}${WS_PATHS.sync}`,
+          name: session.board_id,
+          token: session.editor_token,
+          document,
+          WebSocketPolyfill: WebSocket,
+        });
+        const until = async (check: () => boolean) => {
+          const deadline = Date.now() + 10_000;
+          while (!check() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+        };
+        await until(() => provider.isSynced);
+        createObject(
+          document,
+          { type: 'sticky', x: 0, y: 0, w: 10, h: 10, text: 'sent before SIGTERM' },
+          { origin: 't' },
+        );
+        await until(() => provider.unsyncedChanges === 0); // the server has it in memory; it may not be stored yet
+        first.child.kill('SIGTERM');
+        expect(await first.exitCode).toBe(0);
+        provider.destroy();
+      } finally {
+        first.child.kill();
+        await first.exitCode;
+      }
+
+      const second = startServer(env);
+      try {
+        await waitForHttp(`http://127.0.0.1:${port}/readyz`, second.exitCode);
+        const listed = await fetch(`http://127.0.0.1:${port}/api/boards/${session.board_id}/objects`, {
+          headers: { authorization: `Bearer ${session.editor_token}` },
+        });
+        const { objects } = (await listed.json()) as { objects: Array<{ text: string }> };
+        expect(objects.map((object) => object.text)).toContain('sent before SIGTERM');
+      } finally {
+        second.child.kill();
+        await second.exitCode;
+      }
+    },
+  );
 });
 
 function freePort(): Promise<number> {

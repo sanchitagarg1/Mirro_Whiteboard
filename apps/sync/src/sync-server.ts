@@ -2,6 +2,7 @@ import type { IncomingMessage } from 'node:http';
 import { Hocuspocus } from '@hocuspocus/server';
 import {
   appendBoardUpdate,
+  compactBoard,
   type Database,
   loadBoardHistory,
   readCookieHeader,
@@ -48,6 +49,8 @@ export interface SyncServerOptions {
   flushDelayMs?: number;
   /** How often live connections whose access expires are re-checked (default 30 s). */
   expirySweepMs?: number;
+  /** Compact a board after this many new update rows (section 5: about 200). */
+  compactAfterRows?: number;
 }
 
 /** Origin of updates replayed from the database while a board loads. They are already stored. */
@@ -81,10 +84,50 @@ export type SyncServer = ReturnType<typeof createSyncServer>;
  * - Storage: a board loads as snapshot + updates. Every later update, from any source (sockets, the REST API, the
  *   AI worker), goes through the update log: batched, stored, then acknowledged.
  */
-export function createSyncServer({ database, logger, flushDelayMs, expirySweepMs = 30_000 }: SyncServerOptions) {
+export function createSyncServer({
+  database,
+  logger,
+  flushDelayMs,
+  expirySweepMs = 30_000,
+  compactAfterRows = 200,
+}: SyncServerOptions) {
   const log = logger.child({ module: 'sync' });
+  /** Update rows written per board since its last compaction (an estimate; compaction itself is exact). */
+  const rowsSinceCompaction = new Map<string, number>();
+  const compactions = new Map<string, Promise<void>>();
+  let closing = false;
+
+  /**
+   * Folds a board's update rows into its snapshot (section 5), in the background: at most one compaction per board
+   * at a time, and never in the way of a write or its acknowledgement. A failure leaves the rows in place (loading
+   * still works) and the next trigger tries again.
+   */
+  function compact(boardId: string): Promise<void> {
+    const running = compactions.get(boardId);
+    if (running) return running;
+    const started = performance.now();
+    const task = compactBoard(database.db, boardId, mergeIntoState)
+      .then(({ rows, bytes }) => {
+        rowsSinceCompaction.set(boardId, Math.max(0, (rowsSinceCompaction.get(boardId) ?? 0) - rows));
+        if (rows > 0) {
+          log.info({ boardId, rows, bytes, ms: Math.round(performance.now() - started) }, 'board compacted');
+        }
+      })
+      .catch((error: unknown) =>
+        log.warn({ err: error, boardId }, 'compaction failed; the rows stay and it is retried'),
+      )
+      .finally(() => compactions.delete(boardId));
+    compactions.set(boardId, task);
+    return task;
+  }
+
   const updateLog = createUpdateLog({
-    append: (boardId, update) => appendBoardUpdate(database.db, boardId, update),
+    append: async (boardId, update) => {
+      await appendBoardUpdate(database.db, boardId, update);
+      const rows = (rowsSinceCompaction.get(boardId) ?? 0) + 1;
+      rowsSinceCompaction.set(boardId, rows);
+      if (rows >= compactAfterRows) void compact(boardId);
+    },
     logger,
     ...(flushDelayMs === undefined ? {} : { flushDelayMs }),
   });
@@ -160,6 +203,8 @@ export function createSyncServer({ database, logger, flushDelayMs, expirySweepMs
         if (origin !== LOAD_ORIGIN) updateLog.enqueue(documentName, update);
       });
       if (getSchemaVersion(document) === undefined) initBoard(document, { origin: SERVER_ORIGIN });
+      rowsSinceCompaction.set(documentName, history.updates.length);
+      if (history.updates.length >= compactAfterRows) void compact(documentName);
       log.info(
         {
           boardId: documentName,
@@ -209,6 +254,9 @@ export function createSyncServer({ database, logger, flushDelayMs, expirySweepMs
 
     async afterUnloadDocument({ documentName }) {
       log.debug({ boardId: documentName }, 'board unloaded');
+      // The last person left and its updates are stored (beforeUnloadDocument): fold them into the snapshot, so the
+      // next load is one snapshot (section 5). Not during shutdown, which should be quick; the next load catches up.
+      if (!closing) void compact(documentName);
     },
   });
 
@@ -304,7 +352,10 @@ export function createSyncServer({ database, logger, flushDelayMs, expirySweepMs
     forgetBoard(boardId: string): void {
       hocuspocus.closeConnections(boardId);
       updateLog.discard(boardId);
+      rowsSinceCompaction.delete(boardId);
     },
+    /** Compacts a board now (normally triggered by row count and by the last person leaving). */
+    compact,
     /**
      * Shutdown (section 3: "clean shutdown that saves pending edits"). Pending updates are stored FIRST, so
      * durability never depends on unload hooks. Then everyone is disconnected and boards unload; Hocuspocus waits for
@@ -312,6 +363,7 @@ export function createSyncServer({ database, logger, flushDelayMs, expirySweepMs
      * bounded. Anything written meanwhile is stored at the end.
      */
     async close({ timeoutMs = 5_000 }: { timeoutMs?: number } = {}): Promise<void> {
+      closing = true;
       clearInterval(expirySweep);
       await updateLog.flushAll();
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -322,9 +374,24 @@ export function createSyncServer({ database, logger, flushDelayMs, expirySweepMs
       clearTimeout(timer);
       if (result === 'timeout') log.warn({ timeoutMs }, 'boards still open at shutdown; stored their changes anyway');
       await updateLog.flushAll();
+      await Promise.allSettled([...compactions.values()]); // never close the database under a running compaction
     },
   };
   return api;
+}
+
+/** Snapshot plus updates, applied to a fresh document and encoded as one state (deleted content is dropped). */
+function mergeIntoState(snapshot: Uint8Array | null, updates: Uint8Array[]): Uint8Array {
+  const doc = new Y.Doc();
+  try {
+    doc.transact(() => {
+      if (snapshot) Y.applyUpdate(doc, snapshot);
+      for (const update of updates) Y.applyUpdate(doc, update);
+    });
+    return Y.encodeStateAsUpdate(doc);
+  } finally {
+    doc.destroy();
+  }
 }
 
 function toBytes(data: RawData): Uint8Array {
