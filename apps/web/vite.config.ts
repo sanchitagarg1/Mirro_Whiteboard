@@ -23,6 +23,13 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
+      // IPv4 loopback, like the proxy target: Vite's default "localhost" can resolve to ::1 only on Windows, and then
+      // http://127.0.0.1:5173 (or a browser that tries IPv4) gets "connection refused". Browsers reach
+      // http://localhost:5173 either way. A fixed port: if 5173 is taken, fail loudly instead of quietly moving to
+      // 5174 while the address printed by `npm run dev` points at whatever holds 5173.
+      host: '127.0.0.1',
+      port: 5173,
+      strictPort: true,
       // In development the page comes from Vite (port 5173) and everything else is forwarded to the server, so the
       // browser still sees a single origin, exactly as in production where port 4000 serves it all.
       proxy: {
