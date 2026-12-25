@@ -3,6 +3,7 @@ export * from './accounts';
 export * from './ai-jobs';
 export * from './board-storage';
 export * from './client';
+export * from './comments';
 export { DatabaseLockedError } from './directory-lock';
 export * from './eval-cleanup';
 export * from './eval-session';

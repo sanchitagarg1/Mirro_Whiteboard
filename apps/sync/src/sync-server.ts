@@ -423,6 +423,19 @@ export function createSyncServer({
     broadcast(boardId: string, message: unknown): void {
       hocuspocus.documents.get(boardId)?.broadcastStateless(JSON.stringify(message));
     },
+    /**
+     * Sends a message to one person on every board they have open (section 2, M5: a mention notifies them live,
+     * wherever they are). Nobody connected: nothing to do; they see it in their list next time.
+     */
+    notifyUser(userId: string, message: unknown): void {
+      const payload = JSON.stringify(message);
+      for (const document of hocuspocus.documents.values()) {
+        for (const connection of document.getConnections()) {
+          const context = connection.context as SyncContext | undefined;
+          if (context?.user.id === userId) connection.sendStateless(payload);
+        }
+      }
+    },
     /** Saves a version of the board as it is now (named by a person, or before an AI edit or a restore). */
     async saveVersion(
       boardId: string,

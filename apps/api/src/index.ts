@@ -4,6 +4,7 @@ export { type AuthRoutesOptions, authRoutes } from './auth-routes';
 export { authenticateBoard } from './board-access';
 export { type BoardAdminRoutesOptions, boardAdminRoutes } from './board-admin-routes';
 export { type BoardRoutesOptions, boardRoutes } from './board-routes';
+export { type CommentRoutesOptions, commentRoutes } from './comment-routes';
 export { readCookie, requestToken, SESSION_COOKIE } from './cookies';
 export { type ErrorCode, sendError } from './errors';
 export { type EvalRoutesOptions, evalRoutes } from './eval-routes';

@@ -197,6 +197,7 @@ afterAll(async () => {
 // --- the policy ------------------------------------------------------------------------------------------------------
 
 const READ: Role[] = ['owner', 'editor', 'commenter', 'viewer'];
+const COMMENT: Role[] = ['owner', 'editor', 'commenter'];
 const EDIT: Role[] = ['owner', 'editor'];
 const OWN: Role[] = ['owner'];
 
@@ -218,6 +219,70 @@ const boardActions: BoardAction[] = [
     label: 'Who am I on the board',
     allowed: READ,
     run: async (p) => (await http(p.credential, 'GET', `/api/boards/${boardId}/me`)).status,
+  },
+  {
+    label: 'Read comments',
+    allowed: READ,
+    run: async (p) => (await http(p.credential, 'GET', `/api/boards/${boardId}/comments`)).status,
+  },
+  {
+    label: 'See who can be mentioned',
+    allowed: READ,
+    run: async (p) => (await http(p.credential, 'GET', `/api/boards/${boardId}/people`)).status,
+  },
+  {
+    label: 'Read my notifications',
+    allowed: READ,
+    run: async (p) => (await http(p.credential, 'GET', `/api/boards/${boardId}/notifications`)).status,
+  },
+  {
+    label: 'Start a comment thread',
+    allowed: COMMENT,
+    run: async (p) =>
+      (await http(p.credential, 'POST', `/api/boards/${boardId}/comments`, { x: 0, y: 0, body: 'matrix' })).status,
+  },
+  {
+    label: 'Reply to a thread',
+    allowed: COMMENT,
+    run: async (p) => {
+      const thread = await http(ownerCredential(), 'POST', `/api/boards/${boardId}/comments`, {
+        x: 0,
+        y: 0,
+        body: 'q',
+      });
+      return (
+        await http(p.credential, 'POST', `/api/boards/${boardId}/comments/${thread.body.thread.id}/replies`, {
+          body: 'a',
+        })
+      ).status;
+    },
+  },
+  {
+    label: 'Resolve a thread',
+    allowed: COMMENT,
+    run: async (p) => {
+      const thread = await http(ownerCredential(), 'POST', `/api/boards/${boardId}/comments`, {
+        x: 0,
+        y: 0,
+        body: 'q',
+      });
+      return (
+        await http(p.credential, 'PATCH', `/api/boards/${boardId}/comments/${thread.body.thread.id}`, {
+          resolved: true,
+        })
+      ).status;
+    },
+  },
+  {
+    label: 'Start an AI job',
+    allowed: EDIT,
+    run: async (p) =>
+      (
+        await http(p.credential, 'POST', `/api/boards/${boardId}/ai/jobs`, {
+          kind: 'diagram',
+          input: { prompt: 'a web app', viewport: { x: 0, y: 0, w: 100, h: 100 } },
+        })
+      ).status,
   },
   {
     label: 'Create an object (POST)',

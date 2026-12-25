@@ -6,6 +6,7 @@ import {
   authRoutes,
   boardAdminRoutes,
   boardRoutes,
+  commentRoutes,
   evalRoutes,
   metaRoutes,
   shareLinkRoutes,
@@ -107,6 +108,7 @@ export function buildApp({ config, logger, database, state, sync }: AppDeps) {
     app.register(shareLinkRoutes, { database, sync, limits: config.rateLimits });
     app.register(versionRoutes, { database, sync });
     app.register(aiRoutes, { database, sync, status: aiStatus });
+    app.register(commentRoutes, { database, sync });
   }
 
   const sockets = attachWebSockets(app.server, {

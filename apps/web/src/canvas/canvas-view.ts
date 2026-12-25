@@ -397,6 +397,11 @@ export class CanvasView {
     return { x: topLeft.x, y: topLeft.y, w: item.w * this.camera.zoom, h: item.h * this.camera.zoom };
   }
 
+  /** Where a board point is on the canvas, in CSS pixels (comment pins). */
+  toScreenPoint(world: Point): Point {
+    return toScreen(this.camera, world);
+  }
+
   toWorldPoint(screen: Point): Point {
     return toWorld(this.camera, screen);
   }

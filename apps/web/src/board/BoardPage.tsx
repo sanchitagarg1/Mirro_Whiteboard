@@ -5,6 +5,8 @@ import {
   getAiBatch,
   getObject,
   getObjects,
+  type NotificationInfo,
+  type ThreadInfo,
   unionBounds,
 } from '@mirro/shared';
 import { type FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -19,6 +21,8 @@ import { AiNotice, AiPanel, type AiRequest, AiToast } from './AiPanel';
 import { mountAccessibleList } from './accessible-list';
 import { AiJobs } from './ai-jobs';
 import { BoardSession, type ConnectionState, type Participant } from './board-session';
+import { CommentPins, CommentsPanel, NotificationsButton, NotificationToast } from './CommentsPanel';
+import { CommentsStore } from './comments-store';
 import { HistoryPanel } from './HistoryPanel';
 import { JoinView } from './JoinView';
 import { SharePanel } from './SharePanel';
@@ -157,7 +161,10 @@ function BoardView({
   const [session, setSession] = useState<BoardSession | null>(null);
   const [sharing, setSharing] = useState(false);
   const [history, setHistory] = useState(false);
-  const [aiOpen, setAiOpen] = useState(false);
+  const [panel, setPanel] = useState<'ai' | 'comments' | null>(null);
+  const aiOpen = panel === 'ai';
+  const [comments, setComments] = useState<CommentsStore | null>(null);
+  const [focusThreadId, setFocusThreadId] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiJobs, setAiJobs] = useState<AiJobs | null>(null);
   const [canvas, setCanvas] = useState<CanvasHandle | null>(null);
@@ -178,6 +185,13 @@ function BoardView({
     if (!session) return;
     const created = new AiJobs(session, apiToken);
     setAiJobs(created);
+    return () => created.destroy();
+  }, [session, apiToken]);
+
+  useEffect(() => {
+    if (!session) return;
+    const created = new CommentsStore(session, apiToken);
+    setComments(created);
     return () => created.destroy();
   }, [session, apiToken]);
 
@@ -234,7 +248,7 @@ function BoardView({
   const startAi = useCallback(
     (request: AiRequest) => {
       if (!aiJobs || !canvas) return;
-      setAiOpen(true);
+      setPanel('ai');
       setAiError(null);
       const viewport = canvas.view.visibleWorld();
       const job =
@@ -262,6 +276,40 @@ function BoardView({
       canvas.ui.setState({ selection: [id] });
     },
     [session, canvas],
+  );
+
+  /** Shows what a thread is about: its object, or its spot on the board. */
+  const showThread = useCallback(
+    (thread: Pick<ThreadInfo, 'objectId' | 'x' | 'y'>) => {
+      if (thread.objectId && session && getObject(session.doc, thread.objectId)) showObject(thread.objectId);
+      else
+        canvas?.view.showBounds({
+          minX: thread.x - 200,
+          minY: thread.y - 150,
+          maxX: thread.x + 200,
+          maxY: thread.y + 150,
+        });
+    },
+    [session, canvas, showObject],
+  );
+
+  const openThread = useCallback(
+    (threadId: string) => {
+      setPanel('comments');
+      setFocusThreadId(threadId);
+      const thread = comments?.getSnapshot().threads.find((candidate) => candidate.id === threadId);
+      if (thread) requestAnimationFrame(() => showThread(thread));
+    },
+    [comments, showThread],
+  );
+
+  /** A notification: its thread here, or the board it is on. */
+  const openNotification = useCallback(
+    (notification: NotificationInfo) => {
+      if (notification.boardId === boardId) openThread(notification.threadId);
+      else navigate(`/board/${notification.boardId}`);
+    },
+    [boardId, openThread],
   );
 
   const snapshot = useSyncExternalStore(session?.subscribe ?? noSubscription, session?.getSnapshot ?? noSnapshot);
@@ -307,11 +355,21 @@ function BoardView({
           type="button"
           className="button compact"
           aria-pressed={aiOpen}
-          onClick={() => setAiOpen((open) => !open)}
+          onClick={() => setPanel((open) => (open === 'ai' ? null : 'ai'))}
           data-testid="ai-button"
         >
           AI
         </button>
+        <button
+          type="button"
+          className="button compact"
+          aria-pressed={panel === 'comments'}
+          onClick={() => setPanel((open) => (open === 'comments' ? null : 'comments'))}
+          data-testid="comments-button"
+        >
+          Comments
+        </button>
+        {comments && <NotificationsButton store={comments} boardId={boardId} onOpen={openNotification} />}
         <button type="button" className="button compact" onClick={() => setHistory(true)}>
           History
         </button>
@@ -333,6 +391,22 @@ function BoardView({
             onCluster={me.canEdit ? clusterWithAi : undefined}
           />
         )}
+        {session && comments && canvas && (
+          <CommentPins store={comments} session={session} canvas={canvas} onOpen={openThread} />
+        )}
+        {session && comments && panel === 'comments' && (
+          <CommentsPanel
+            store={comments}
+            session={session}
+            canvas={canvas}
+            me={me.user}
+            canComment={me.canComment}
+            canModerate={me.canManage}
+            focusThreadId={focusThreadId}
+            onShowThread={showThread}
+            onClose={() => setPanel(null)}
+          />
+        )}
         {session && aiJobs && aiOpen && (
           <AiPanel
             jobs={aiJobs}
@@ -344,20 +418,23 @@ function BoardView({
             onShow={showAiResult}
             onShowObject={showObject}
             onUndo={undoAiChange}
-            onClose={() => setAiOpen(false)}
+            onClose={() => setPanel(null)}
           />
         )}
-        {aiJobs && (
-          <AiToast
-            jobs={aiJobs}
-            userId={me.user.id}
-            canEdit={me.canEdit}
-            onShow={showAiResult}
-            onUndo={undoAiChange}
-            onOpenPanel={() => setAiOpen(true)}
-          />
-        )}
-        {notice && <AiNotice text={notice} onDone={clearNotice} />}
+        <div className="toast-stack">
+          {comments && <NotificationToast store={comments} boardId={boardId} onOpen={openNotification} />}
+          {aiJobs && (
+            <AiToast
+              jobs={aiJobs}
+              userId={me.user.id}
+              canEdit={me.canEdit}
+              onShow={showAiResult}
+              onUndo={undoAiChange}
+              onOpenPanel={() => setPanel('ai')}
+            />
+          )}
+          {notice && <AiNotice text={notice} onDone={clearNotice} />}
+        </div>
       </main>
 
       <ul ref={listRef} className="visually-hidden" aria-label="Objects on this board" data-testid="board-objects" />

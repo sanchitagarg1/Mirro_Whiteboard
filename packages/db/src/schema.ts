@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   customType,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -234,4 +235,80 @@ export const aiJobs = pgTable(
     index('ai_jobs_state_created_at_idx').on(table.state, table.createdAt),
     index('ai_jobs_board_id_created_at_idx').on(table.boardId, table.createdAt),
   ],
+);
+
+/**
+ * Comment threads (section 2, M5; section 4: comments live in Postgres, not in the board document, because
+ * commenters have no write access to it). A thread is pinned to a board object, or to a point on the board when
+ * `objectId` is null; the point is also where it shows if its object is deleted.
+ */
+export const commentThreads = pgTable(
+  'comment_threads',
+  {
+    id: text('id').primaryKey(),
+    boardId: text('board_id')
+      .notNull()
+      .references(() => boards.id, { onDelete: 'cascade' }),
+    objectId: text('object_id'),
+    x: doublePrecision('x').notNull(),
+    y: doublePrecision('y').notNull(),
+    createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    resolvedBy: text('resolved_by').references(() => users.id, { onDelete: 'set null' }),
+    resolvedByName: text('resolved_by_name'),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('comment_threads_board_id_idx').on(table.boardId, table.createdAt)],
+);
+
+/** One comment in a thread. The author's name is kept with it, so it reads right even after the person is gone. */
+export const comments = pgTable(
+  'comments',
+  {
+    id: text('id').primaryKey(),
+    threadId: text('thread_id')
+      .notNull()
+      .references(() => commentThreads.id, { onDelete: 'cascade' }),
+    boardId: text('board_id')
+      .notNull()
+      .references(() => boards.id, { onDelete: 'cascade' }),
+    authorId: text('author_id').references(() => users.id, { onDelete: 'set null' }),
+    authorName: text('author_name').notNull(),
+    body: text('body').notNull(),
+    /** Ids of the people mentioned (checked to have access to the board when written). */
+    mentions: jsonb('mentions').$type<string[]>().notNull().default([]),
+    createdAt: createdAt(),
+    editedAt: timestamp('edited_at', { withTimezone: true }),
+  },
+  (table) => [index('comments_thread_id_idx').on(table.threadId, table.createdAt)],
+);
+
+/**
+ * Notifications (section 2, M5): someone mentioned you, or replied in a thread you are in. Pushed live to the
+ * person's open boards, listed for them, and marked read when seen.
+ */
+export const notifications = pgTable(
+  'notifications',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    boardId: text('board_id')
+      .notNull()
+      .references(() => boards.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['mention', 'reply'] }).notNull(),
+    threadId: text('thread_id')
+      .notNull()
+      .references(() => commentThreads.id, { onDelete: 'cascade' }),
+    commentId: text('comment_id')
+      .notNull()
+      .references(() => comments.id, { onDelete: 'cascade' }),
+    actorName: text('actor_name').notNull(),
+    excerpt: text('excerpt').notNull(),
+    createdAt: createdAt(),
+    readAt: timestamp('read_at', { withTimezone: true }),
+  },
+  (table) => [index('notifications_user_id_idx').on(table.userId, table.createdAt)],
 );
