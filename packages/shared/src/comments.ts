@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { CritiqueFinding } from './ai/critique';
 
 /**
  * Comments (section 2, M5). They live in Postgres, not in the board document (section 4: commenters cannot write
@@ -21,6 +22,8 @@ export const createThreadSchema = z.strictObject({
 export const replySchema = z.strictObject({ body, mentions });
 export const editCommentSchema = z.strictObject({ body, mentions });
 export const resolveThreadSchema = z.strictObject({ resolved: z.boolean() });
+/** "Resolve all": every open thread, or only those one AI critique posted. */
+export const resolveAllSchema = z.strictObject({ jobId: z.string().min(1).max(64).optional() });
 export const markNotificationsReadSchema = z.strictObject({
   ids: z.array(z.string().min(1).max(64)).max(200).optional(),
 });
@@ -49,6 +52,8 @@ export interface ThreadInfo {
   createdAt: string;
   updatedAt: string;
   comments: CommentInfo[];
+  /** Set on threads the AI posted: a design critique finding (Bonus 1). */
+  ai: CritiqueFinding | null;
 }
 
 export interface NotificationInfo {

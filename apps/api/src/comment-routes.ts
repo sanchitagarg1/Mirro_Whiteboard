@@ -12,9 +12,12 @@ import {
   listThreads,
   markNotificationsRead,
   type NewNotification,
+  resolveOpenThreads,
+  setFindingFix,
   setThreadResolved,
 } from '@mirro/db';
 import {
+  applyCritiqueFix,
   COMMENT_THREAD_DELETED_MESSAGE,
   COMMENT_THREAD_MESSAGE,
   type CommentMessage,
@@ -27,6 +30,7 @@ import {
   NOTIFICATION_MESSAGE,
   type NotificationMessage,
   replySchema,
+  resolveAllSchema,
   resolveThreadSchema,
   type ThreadInfo,
 } from '@mirro/shared';
@@ -142,6 +146,66 @@ export async function commentRoutes(app: FastifyInstance, { database, sync }: Co
     broadcastThread(added.thread);
     await notify(added.thread, added.commentId, access.userId, access.name);
     return reply.code(201).send({ thread: added.thread });
+  });
+
+  /** "Resolve all" (Bonus 1): every open thread, or only the findings of one AI critique. */
+  app.post<{ Params: BoardParams }>('/api/boards/:boardId/comments/resolve-all', async (request, reply) => {
+    const access = await authenticateBoard(database, request, reply, request.params.boardId);
+    if (!access) return reply;
+    if (!can(access.role, 'comment.write')) return sendError(reply, 'forbidden', `a ${access.role} cannot comment`);
+    const parsed = resolveAllSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return sendInvalid(reply, parsed.error);
+    const threads = await resolveOpenThreads(
+      db,
+      access.boardId,
+      { id: access.userId, name: access.name },
+      parsed.data.jobId,
+    );
+    for (const thread of threads) broadcastThread(thread);
+    return { resolved: threads.length };
+  });
+
+  /**
+   * "Apply fix" (Bonus 1): adds the component an AI finding suggests, connected to what it concerns, as an AI batch
+   * that anyone can undo. An edit of the board, so editors and owners only; a version is kept first (section 5).
+   * The thread records the batch and is resolved with a note of what was added.
+   */
+  app.post<{ Params: ThreadParams }>('/api/boards/:boardId/comments/:threadId/apply-fix', async (request, reply) => {
+    const access = await authenticateBoard(database, request, reply, request.params.boardId);
+    if (!access) return reply;
+    if (!can(access.role, 'board.edit')) return sendError(reply, 'forbidden', `a ${access.role} cannot edit the board`);
+    const thread = await getThread(db, access.boardId, request.params.threadId);
+    if (!thread) return sendError(reply, 'not_found', 'no such thread');
+    const finding = thread.ai;
+    if (!finding?.addComponent) return sendError(reply, 'invalid_input', 'this thread has no fix to apply');
+    if (finding.fixBatchId) return sendError(reply, 'conflict', 'this fix was already applied');
+    const batchId = `${thread.id}-fix`;
+    await sync.saveVersion(access.boardId, { kind: 'pre-ai', name: 'Before AI fix', createdBy: access.userId });
+    const applied = await sync.withBoard(access.boardId, {}, (doc) =>
+      applyCritiqueFix(
+        doc,
+        { batchId, finding, requestedBy: access.userId, requestedByName: access.name },
+        { origin: { source: 'ai-fix', batchId } },
+      ),
+    );
+    if (!applied) return sendError(reply, 'conflict', 'the shapes this fix connects to are gone, or it was applied');
+    await sync.stored(access.boardId);
+    await setFindingFix(db, access.boardId, thread.id, batchId);
+    const label = finding.addComponent.label;
+    await addComment(db, {
+      boardId: access.boardId,
+      threadId: thread.id,
+      author: { id: access.userId, name: access.name },
+      body: `Applied the suggested fix: added “${label}”.`,
+      mentions: [],
+    });
+    const resolved = (await setThreadResolved(db, access.boardId, thread.id, true, {
+      id: access.userId,
+      name: access.name,
+    })) as ThreadInfo;
+    broadcastThread(resolved);
+    request.log.info({ boardId: access.boardId, threadId: thread.id, batchId }, 'AI fix applied');
+    return { batchId, thread: resolved };
   });
 
   app.patch<{ Params: ThreadParams }>('/api/boards/:boardId/comments/:threadId', async (request, reply) => {

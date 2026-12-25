@@ -1,10 +1,32 @@
-import { type AiJobKind, type AiProviderName, diagramOutputSchema, summaryOutputSchema } from '@mirro/shared';
+import {
+  type AiJobKind,
+  type AiProviderName,
+  critiqueOutputSchema,
+  diagramOutputSchema,
+  summaryOutputSchema,
+  voiceIdeasSchema,
+} from '@mirro/shared';
 import { clusterStickies } from './cluster';
-import { diagramPrompt, type ObjectForModel, type StickyForModel, summaryPrompt } from './prompts';
-import type { AiProvider } from './provider';
+import {
+  critiquePrompt,
+  diagramPrompt,
+  type GraphEdgeForModel,
+  type GraphNodeForModel,
+  type ObjectForModel,
+  type StickyForModel,
+  summaryPrompt,
+  voiceIdeasPrompt,
+} from './prompts';
+import { type AiProvider, AiUnavailableError, ProviderError } from './provider';
+import type { Transcriber } from './transcribe';
 
 /** What the server sends with a claimed job: board text under aliases, or the request itself. */
-export type JobContext = { stickies: StickyForModel[] } | { prompt: string } | { objects: ObjectForModel[] };
+export type JobContext =
+  | { stickies: StickyForModel[] }
+  | { prompt: string }
+  | { objects: ObjectForModel[] }
+  | { nodes: GraphNodeForModel[]; edges: GraphEdgeForModel[] }
+  | { contentType: string; audio: string };
 
 /**
  * Runs one job's AI work: the right prompt and schema for its kind, through the provider chain (validation, the
@@ -14,7 +36,11 @@ export async function runAiTask(
   kind: AiJobKind,
   context: JobContext,
   provider: AiProvider,
-  { signal, batchSize }: { signal?: AbortSignal; batchSize?: number } = {},
+  {
+    signal,
+    batchSize,
+    transcriber,
+  }: { signal?: AbortSignal; batchSize?: number; transcriber?: Transcriber | null } = {},
 ): Promise<{ output: unknown; provider: AiProviderName }> {
   switch (kind) {
     case 'cluster':
@@ -27,6 +53,32 @@ export async function runAiTask(
     case 'summary': {
       const { objects } = context as { objects: ObjectForModel[] };
       const answer = await provider.generate(summarySchemaFor(objects), summaryPrompt(objects), { signal });
+      return { output: answer.value, provider: answer.provider };
+    }
+    case 'voice': {
+      const { contentType, audio } = context as { contentType: string; audio: string };
+      if (!transcriber) {
+        throw new AiUnavailableError('Voice notes need a Groq key (Groq transcribes speech); none is set.');
+      }
+      let transcript: string;
+      try {
+        transcript = await transcriber.transcribe(Buffer.from(audio, 'base64'), contentType, { signal });
+      } catch (error) {
+        if (signal?.aborted) throw signal.reason;
+        const why = error instanceof ProviderError ? error.message : 'failed';
+        throw new AiUnavailableError(`Transcribing the recording failed: Groq ${why}.`);
+      }
+      if (!transcript)
+        return { output: { transcript: '', ideas: [], transcribedBy: transcriber.name }, provider: transcriber.name };
+      const answer = await provider.generate(voiceIdeasSchema, voiceIdeasPrompt(transcript.slice(0, 5000)), { signal });
+      return {
+        output: { transcript: transcript.slice(0, 5000), ideas: answer.value.ideas, transcribedBy: transcriber.name },
+        provider: answer.provider,
+      };
+    }
+    case 'critique': {
+      const { nodes, edges } = context as { nodes: GraphNodeForModel[]; edges: GraphEdgeForModel[] };
+      const answer = await provider.generate(critiqueSchemaFor(nodes), critiquePrompt(nodes, edges), { signal });
       return { output: answer.value, provider: answer.provider };
     }
   }
@@ -45,6 +97,17 @@ export function summarySchemaFor(objects: readonly ObjectForModel[]) {
         code: 'custom',
         message: `source "${source}" is not one of the notes; use only aliases from the data`,
       });
+    }
+  });
+}
+
+/** The critique schema for this diagram: a target or connection that is not one of its shapes is an error. */
+export function critiqueSchemaFor(nodes: readonly GraphNodeForModel[]) {
+  const aliases = new Set(nodes.map((node) => node.alias.toLowerCase()));
+  return critiqueOutputSchema.superRefine((critique, ctx) => {
+    const used = critique.findings.flatMap((f) => [...f.targets, ...(f.addComponent?.connectTo ?? [])]);
+    for (const alias of new Set(used.filter((a) => !aliases.has(a.toLowerCase())))) {
+      ctx.addIssue({ code: 'custom', message: `"${alias}" is not one of the shapes; use only aliases from the data` });
     }
   });
 }

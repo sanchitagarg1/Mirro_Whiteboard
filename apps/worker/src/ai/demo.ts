@@ -1,7 +1,8 @@
 import type { z } from 'zod';
+import { demoCritique } from './demo-critique';
 import { demoDiagram } from './demo-diagram';
 import { demoSummary } from './demo-summary';
-import type { ObjectForModel, StickyForModel, ThemeForMerge } from './prompts';
+import type { GraphEdgeForModel, GraphNodeForModel, ObjectForModel, StickyForModel, ThemeForMerge } from './prompts';
 import type { AiProvider, Generated, Prompt } from './provider';
 
 /** What the demo provider is asked to do: the same request as the prompt, as data. */
@@ -9,7 +10,9 @@ export type DemoTask =
   | { kind: 'cluster'; stickies: StickyForModel[] }
   | { kind: 'merge-themes'; themes: ThemeForMerge[] }
   | { kind: 'diagram'; prompt: string }
-  | { kind: 'summary'; objects: ObjectForModel[] };
+  | { kind: 'summary'; objects: ObjectForModel[] }
+  | { kind: 'critique'; nodes: GraphNodeForModel[]; edges: GraphEdgeForModel[] }
+  | { kind: 'voice-ideas'; transcript: string };
 
 /**
  * The built-in provider (section 6), used only when no API key is set, so every AI flow can be tried locally and in
@@ -103,5 +106,24 @@ function answer(task: DemoTask): unknown {
       return demoDiagram(task.prompt);
     case 'summary':
       return demoSummary(task.objects);
+    case 'critique':
+      return demoCritique(task.nodes, task.edges);
+    case 'voice-ideas':
+      return demoIdeas(task.transcript);
   }
+}
+
+/** The demo's split of a transcript: one idea per sentence, without leading filler ("We should", "Let's", "Maybe"). */
+export function demoIdeas(transcript: string) {
+  const ideas = transcript
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((sentence) =>
+      sentence
+        .replace(/^(we should|let's|let us|maybe|i think|also|and)\s+/i, '')
+        .replace(/[.!?]+$/, '')
+        .trim(),
+    )
+    .filter((idea) => idea.length > 0)
+    .map((idea) => (idea.charAt(0).toUpperCase() + idea.slice(1)).slice(0, 200));
+  return { ideas: ideas.slice(0, 20) };
 }

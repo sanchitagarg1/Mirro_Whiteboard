@@ -6,11 +6,14 @@ import {
   claimAiJob,
   createAiJob,
   type Database,
+  deleteJobAudio,
   getAiJob,
+  getJobAudio,
   heartbeatAiJob,
   listAiJobs,
   releaseAiJob,
   retryAiJob,
+  saveJobAudio,
   toAiJobInfo,
   updateAiJob,
 } from '@mirro/db';
@@ -22,6 +25,8 @@ import {
   type AiWorkerInfo,
   can,
   createAiJobSchema,
+  VOICE_LIMITS,
+  type VoiceInput,
 } from '@mirro/shared';
 import type { SyncServer } from '@mirro/sync';
 import type { FastifyInstance } from 'fastify';
@@ -107,6 +112,47 @@ export async function aiRoutes(app: FastifyInstance, { database, sync, status }:
     return reply.code(202).send({ job: toAiJobInfo(row) });
   });
 
+  // Recordings arrive as raw audio (Bonus 2). Only in this plugin: everywhere else a non-JSON body is refused.
+  app.addContentTypeParser(/^audio\//, { parseAs: 'buffer', bodyLimit: VOICE_LIMITS.bytes }, (_request, body, done) =>
+    done(null, body),
+  );
+
+  /**
+   * Voice to stickies (Bonus 2): the browser uploads its recording; a job transcribes it and splits it into ideas,
+   * which come back to this person to preview and add. Adding stickies edits the board, so editors and owners only.
+   */
+  app.post<{ Params: BoardParams }>('/api/boards/:boardId/ai/voice', async (request, reply) => {
+    const access = await authenticateBoard(database, request, reply, request.params.boardId);
+    if (!access) return reply;
+    if (!can(access.role, 'board.edit')) return sendError(reply, 'forbidden', `a ${access.role} cannot add stickies`);
+    const contentType =
+      String(request.headers['content-type'] ?? '')
+        .split(';')[0]
+        ?.trim()
+        .toLowerCase() ?? '';
+    const audio = request.body;
+    if (!contentType.startsWith('audio/') || !(audio instanceof Uint8Array)) {
+      return sendError(reply, 'invalid_input', 'send the recording as audio (for example audio/webm)');
+    }
+    if (audio.length === 0) return sendError(reply, 'invalid_input', 'the recording is empty');
+    const hit = access.tokenKind === 'eval' ? ({ allowed: true } as const) : perUser.hit(access.userId);
+    if (!hit.allowed) {
+      reply.header('retry-after', String(hit.retryAfterSeconds));
+      return sendError(reply, 'rate_limited', `too many AI requests; try again in ${hit.retryAfterSeconds} seconds`);
+    }
+    const row = await createAiJob(database.db, {
+      boardId: access.boardId,
+      kind: 'voice',
+      input: { contentType, bytes: audio.length } satisfies VoiceInput,
+      requestedBy: access.userId,
+      requestedByName: access.name,
+    });
+    await saveJobAudio(database.db, row.id, contentType, audio);
+    announce(sync, row);
+    request.log.info({ boardId: access.boardId, jobId: row.id, bytes: audio.length }, 'voice recording queued');
+    return reply.code(202).send({ job: toAiJobInfo(row) });
+  });
+
   app.get<{ Params: BoardParams }>('/api/boards/:boardId/ai/jobs', async (request, reply) => {
     const access = await authenticateBoard(database, request, reply, request.params.boardId);
     if (!access) return reply;
@@ -180,7 +226,11 @@ export async function aiInternalRoutes(internal: FastifyInstance, { database, sy
     // The instance logger: this route logs at warn so idle polling stays quiet, but a claimed job is worth a line.
     internal.log.info({ jobId: row.id, boardId: row.boardId, attempt: row.attempts }, 'AI job claimed');
     // Reading the board: its text under the aliases the model sees (s1, s2... or o1, o2...), never object ids.
-    const context = await sync.withBoard(row.boardId, {}, (doc) => aiContext(row.kind, row.input, doc));
+    let context = await sync.withBoard(row.boardId, {}, (doc) => aiContext(row.kind, row.input, doc));
+    if (row.kind === 'voice') {
+      const audio = await getJobAudio(database.db, row.id);
+      context = audio ? { contentType: audio.contentType, audio: Buffer.from(audio.data).toString('base64') } : null;
+    }
     if (context === null) {
       announce(
         sync,
@@ -252,12 +302,15 @@ export async function aiInternalRoutes(internal: FastifyInstance, { database, sy
     if (!applying) return reply.code(409).send({ ok: false }); // cancelled at the last moment
     announce(sync, applying);
     try {
-      await sync.saveVersion(row.boardId, {
-        kind: 'pre-ai',
-        name: VERSION_NAMES[row.kind],
-        createdBy: row.requestedBy,
-      });
-      const applied = await applyAiResult(sync, {
+      // A critique posts comments and voice returns ideas: neither edits the board, so no version to keep.
+      if (row.kind !== 'critique' && row.kind !== 'voice') {
+        await sync.saveVersion(row.boardId, {
+          kind: 'pre-ai',
+          name: VERSION_NAMES[row.kind],
+          createdBy: row.requestedBy,
+        });
+      }
+      const applied = await applyAiResult(sync, database, {
         jobId: row.id,
         boardId: row.boardId,
         kind: row.kind,
@@ -269,8 +322,9 @@ export async function aiInternalRoutes(internal: FastifyInstance, { database, sy
       });
       if ('error' in applied) return fail(applied.error);
       await sync.stored(row.boardId);
-      const { outcome } = applied;
-      announce(sync, await updateAiJob(database.db, row.id, { state: 'done', outcome, provider }));
+      const { outcome, result } = applied;
+      announce(sync, await updateAiJob(database.db, row.id, { state: 'done', outcome, provider, result }));
+      if (row.kind === 'voice') await deleteJobAudio(database.db, row.id); // transcribed: the recording goes
       request.log.info({ boardId: row.boardId, jobId: row.id, provider, outcome }, 'AI job applied');
       return { ok: true };
     } catch (error) {

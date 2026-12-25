@@ -6,8 +6,10 @@ import {
   getObjects,
   type Summary,
   summaryToMarkdown,
+  VOICE_LIMITS,
+  type VoiceResult,
 } from '@mirro/shared';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useStore } from 'zustand';
 import type { CanvasHandle } from '../canvas/BoardCanvas';
 import { selectedStickyIds } from '../editor/Toolbar';
@@ -24,7 +26,9 @@ const WORKER_CHECK_MS = 15_000;
 export type AiRequest =
   | { kind: 'cluster'; stickyIds: string[] }
   | { kind: 'diagram'; prompt: string }
-  | { kind: 'summary'; objectIds?: string[] };
+  | { kind: 'summary'; objectIds?: string[] }
+  | { kind: 'critique'; objectIds?: string[] }
+  | { kind: 'voice'; audio: Blob };
 
 type Tab = AiRequest['kind'];
 
@@ -44,6 +48,9 @@ export function AiPanel({
   onShow,
   onShowObject,
   onUndo,
+  onShowFindings,
+  onResolveFindings,
+  onAddIdeas,
   onClose,
 }: {
   jobs: AiJobs;
@@ -51,11 +58,16 @@ export function AiPanel({
   canvas: CanvasHandle | null;
   canEdit: boolean;
   error: string | null;
-  onStart: (request: AiRequest) => void;
+  onStart: (request: AiRequest) => Promise<void> | void;
   onShow: (job: AiJobInfo) => void;
   /** Shows one object (a summary's source). */
   onShowObject: (id: string) => void;
   onUndo: (job: AiJobInfo, action: 'undo' | 'redo') => void;
+  /** A critique's findings: open them in the comments, or resolve them all. */
+  onShowFindings: (job: AiJobInfo) => void;
+  onResolveFindings: (job: AiJobInfo) => void;
+  /** Voice to stickies: the person who recorded adds the ideas they kept. */
+  onAddIdeas: (job: AiJobInfo, ideas: string[]) => void;
   onClose: () => void;
 }) {
   const { jobs: list, worker, error: loadError, batches } = useSyncExternalStore(jobs.subscribe, jobs.getSnapshot);
@@ -108,7 +120,7 @@ export function AiPanel({
           <>
             <fieldset className="ai-tabs">
               <legend className="visually-hidden">What the AI should do</legend>
-              {(['cluster', 'diagram', 'summary'] as const).map((kind) => (
+              {(['cluster', 'diagram', 'summary', 'critique', 'voice'] as const).map((kind) => (
                 <button
                   key={kind}
                   type="button"
@@ -117,7 +129,15 @@ export function AiPanel({
                   data-testid={`ai-tab-${kind}`}
                   onClick={() => setTab(kind)}
                 >
-                  {{ cluster: 'Cluster', diagram: 'Diagram', summary: 'Summary' }[kind]}
+                  {
+                    {
+                      cluster: 'Cluster',
+                      diagram: 'Diagram',
+                      summary: 'Summary',
+                      critique: 'Critique',
+                      voice: 'Voice',
+                    }[kind]
+                  }
                 </button>
               ))}
             </fieldset>
@@ -129,6 +149,14 @@ export function AiPanel({
               />
             )}
             {tab === 'diagram' && <DiagramAction onDiagram={(prompt) => onStart({ kind: 'diagram', prompt })} />}
+            {tab === 'voice' && <VoiceAction onRecorded={(audio) => onStart({ kind: 'voice', audio })} />}
+            {tab === 'critique' && (
+              <CritiqueAction
+                session={session}
+                canvas={canvas}
+                onCritique={(objectIds) => onStart({ kind: 'critique', objectIds })}
+              />
+            )}
             {tab === 'summary' && (
               <SummaryAction
                 session={session}
@@ -165,6 +193,11 @@ export function AiPanel({
               onUndo={(action) => onUndo(job, action)}
               session={session}
               onShowObject={onShowObject}
+              onShowFindings={() => onShowFindings(job)}
+              onResolveFindings={() => onResolveFindings(job)}
+              mine={jobs.wasStartedHere(job.id)}
+              ideasAdded={jobs.addedIdeas(job.id)}
+              onAddIdeas={(ideas) => onAddIdeas(job, ideas)}
             />
           ))}
         </ul>
@@ -222,9 +255,20 @@ function JobItem({
   onUndo,
   session,
   onShowObject,
+  onShowFindings,
+  onResolveFindings,
+  mine,
+  ideasAdded,
+  onAddIdeas,
 }: {
+  /** Started in this tab (a voice job's ideas are previewed only here). */
+  mine: boolean;
+  ideasAdded: number | undefined;
+  onAddIdeas: (ideas: string[]) => void;
   session: BoardSession;
   onShowObject: (id: string) => void;
+  onShowFindings: () => void;
+  onResolveFindings: () => void;
   job: AiJobInfo;
   /** The applied result on the board (absent until it arrives, or for a job that never applied anything). */
   batch: AiBatch | undefined;
@@ -266,6 +310,9 @@ function JobItem({
         </>
       )}
       {job.state === 'done' && <p className="ai-job-outcome">{job.outcome}</p>}
+      {job.kind === 'voice' && job.state === 'done' && mine && isVoiceResult(job.result) && (
+        <VoicePreview result={job.result} added={ideasAdded} canEdit={canEdit} onAdd={onAddIdeas} />
+      )}
       {job.kind === 'summary' && batch && !undone && isSummary(batch.result) && (
         <SummaryView summary={batch.result} session={session} onShowObject={onShowObject} />
       )}
@@ -283,6 +330,18 @@ function JobItem({
           <button type="button" className="button compact" onClick={onShow}>
             Show
           </button>
+        )}
+        {job.kind === 'critique' && job.state === 'done' && job.outcome !== 'no problems found' && (
+          <>
+            <button type="button" className="button compact" onClick={onShowFindings}>
+              Show findings
+            </button>
+            {canEdit && (
+              <button type="button" className="button compact" onClick={onResolveFindings}>
+                Resolve all
+              </button>
+            )}
+          </>
         )}
         {canEdit && batch && (
           <button type="button" className="button compact" onClick={() => onUndo(undone ? 'redo' : 'undo')}>
@@ -315,6 +374,7 @@ export function AiToast({
   onShow,
   onUndo,
   onOpenPanel,
+  onShowFindings,
 }: {
   jobs: AiJobs;
   userId: string;
@@ -322,6 +382,8 @@ export function AiToast({
   onShow: (job: AiJobInfo) => void;
   onUndo: (job: AiJobInfo) => void;
   onOpenPanel: () => void;
+  /** A design review is done: open its findings (comment threads). */
+  onShowFindings: () => void;
 }) {
   const [job, setJob] = useState<AiJobInfo | null>(null);
 
@@ -361,7 +423,19 @@ export function AiToast({
         {provider && <span className={`badge${job.provider === 'demo' ? ' badge-demo' : ''}`}>{provider}</span>}
       </p>
       <div className="button-row">
-        {job.state === 'done' ? (
+        {job.state === 'done' && job.kind === 'critique' ? (
+          // A review posts comments, not a board edit: nothing to show on the canvas or to undo.
+          <button
+            type="button"
+            className="button compact"
+            onClick={() => {
+              onShowFindings();
+              setJob(null);
+            }}
+          >
+            Show findings
+          </button>
+        ) : job.state === 'done' ? (
           <>
             <button type="button" className="button compact" onClick={() => onShow(job)}>
               Show
@@ -565,6 +639,283 @@ function SummaryView({
             ? 'Copy failed: select the text instead'
             : 'Copy as Markdown'}
       </button>
+    </div>
+  );
+}
+
+/** Bonus 1: review the selected diagram (a selected frame stands for its contents), or the whole board. */
+function CritiqueAction({
+  session,
+  canvas,
+  onCritique,
+}: {
+  session: BoardSession;
+  canvas: CanvasHandle;
+  onCritique: (objectIds: string[] | undefined) => void;
+}) {
+  const selection = useStore(canvas.ui, (state) => state.selection);
+  useSyncExternalStore(canvas.view.subscribeObjectCount, canvas.view.getObjectCount);
+  const all = getObjects(session.doc);
+  const chosen = new Set(selection);
+  for (const object of all) if (object.parentId && chosen.has(object.parentId)) chosen.add(object.id);
+  const shapes = (list: typeof all) =>
+    list.filter((o) => o.type !== 'connector' && o.type !== 'frame' && o.text.trim());
+  const selected = shapes(all.filter((o) => chosen.has(o.id))).length;
+  const everything = shapes(all).length;
+  const useSelection = selected >= 2;
+  return (
+    <section className="ai-action" aria-label="Review the design">
+      <p className="muted">
+        Reviews a diagram for single points of failure, scaling, consistency, security, caching, observability and cost.
+        Each finding is posted as a comment on the shapes it concerns, with a fix you can apply.
+      </p>
+      <button
+        type="button"
+        className="button primary"
+        disabled={(useSelection ? selected : everything) < 2}
+        data-testid="ai-critique"
+        onClick={() => onCritique(useSelection ? selection : undefined)}
+      >
+        {useSelection ? `Review the ${selected} selected shapes` : 'Review the whole board'}
+      </button>
+      {everything < 2 && <p className="muted">Draw or select a diagram first (at least two labelled shapes).</p>}
+    </section>
+  );
+}
+
+type Recording =
+  | { kind: 'idle' }
+  | { kind: 'asking' }
+  | { kind: 'recording'; started: number }
+  | { kind: 'sending' }
+  | { kind: 'problem'; message: string };
+
+/** The formats tried, best first; Chrome and Edge record WebM/Opus, Safari MP4. */
+const RECORDING_TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+
+/** Why the microphone could not be used, in words that say what to do (Bonus 2: "handle a denied microphone clearly"). */
+function microphoneProblem(error: unknown): string {
+  const name = (error as { name?: string } | null)?.name;
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return 'Microphone access was blocked. Allow the microphone for this site (the icon at the left of the address bar), then try again.';
+  }
+  if (name === 'NotFoundError' || name === 'OverconstrainedError')
+    return 'No microphone was found. Connect one and try again.';
+  if (name === 'NotReadableError') return 'The microphone is in use by another app. Close it and try again.';
+  return 'The microphone could not be started. Try again.';
+}
+
+/**
+ * Bonus 2: record in the browser (at most a minute), then the recording goes to the server to be transcribed and
+ * split into ideas. Works only on a secure page (https or localhost); on a LAN address it explains that instead of
+ * failing (CLAUDE.md: never crash outside a secure context).
+ */
+function VoiceAction({ onRecorded }: { onRecorded: (audio: Blob) => Promise<void> | void }) {
+  const [state, setState] = useState<Recording>({ kind: 'idle' });
+  const [, tick] = useState(0);
+  const recorder = useRef<MediaRecorder | null>(null);
+  const discard = useRef(false);
+
+  useEffect(() => {
+    if (state.kind !== 'recording') return;
+    const timer = setInterval(() => {
+      tick((n) => n + 1);
+      if (Date.now() - state.started >= VOICE_LIMITS.seconds * 1000) recorder.current?.stop();
+    }, 250);
+    return () => clearInterval(timer);
+  }, [state]);
+  useEffect(
+    () => () => {
+      for (const track of recorder.current?.stream.getTracks() ?? []) track.stop();
+    },
+    [],
+  );
+
+  const start = async () => {
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      setState({
+        kind: 'problem',
+        message:
+          'The microphone only works on a secure page. Open the board through its https link (npm run share) or on http://localhost.',
+      });
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setState({
+        kind: 'problem',
+        message: 'This browser cannot record audio. Try a current Chrome, Edge, Firefox or Safari.',
+      });
+      return;
+    }
+    setState({ kind: 'asking' });
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (error) {
+      setState({ kind: 'problem', message: microphoneProblem(error) });
+      return;
+    }
+    const type = RECORDING_TYPES.find((candidate) => MediaRecorder.isTypeSupported(candidate));
+    const media = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    const chunks: Blob[] = [];
+    media.ondataavailable = (event) => event.data.size > 0 && chunks.push(event.data);
+    media.onstop = async () => {
+      for (const track of stream.getTracks()) track.stop();
+      recorder.current = null;
+      if (discard.current) {
+        discard.current = false;
+        setState({ kind: 'idle' });
+        return;
+      }
+      const audio = new Blob(chunks, { type: (media.mimeType || type || 'audio/webm').split(';')[0] });
+      if (audio.size === 0) {
+        setState({ kind: 'problem', message: 'Nothing was recorded. Try again, and speak for a few seconds.' });
+        return;
+      }
+      setState({ kind: 'sending' });
+      try {
+        await onRecorded(audio);
+        setState({ kind: 'idle' });
+      } catch (caught) {
+        setState({ kind: 'problem', message: friendlyError(caught) });
+      }
+    };
+    recorder.current = media;
+    media.start(250);
+    setState({ kind: 'recording', started: Date.now() });
+  };
+
+  const seconds = state.kind === 'recording' ? Math.floor((Date.now() - state.started) / 1000) : 0;
+  const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  return (
+    <section className="ai-action" aria-label="Voice to stickies">
+      <p className="muted">
+        Say your ideas aloud. They are transcribed, split into separate ideas, and you choose which to add as stickies.
+      </p>
+      {state.kind === 'recording' ? (
+        <div className="voice-recording">
+          <span className="recording-dot" aria-hidden="true" />
+          <span role="timer" data-testid="voice-clock">
+            {clock(seconds)} / {clock(VOICE_LIMITS.seconds)}
+          </span>
+          <button
+            type="button"
+            className="button primary compact"
+            data-testid="voice-stop"
+            onClick={() => recorder.current?.stop()}
+          >
+            Stop and transcribe
+          </button>
+          <button
+            type="button"
+            className="button compact"
+            onClick={() => {
+              discard.current = true;
+              recorder.current?.stop();
+            }}
+          >
+            Discard
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="button primary"
+          data-testid="voice-record"
+          disabled={state.kind === 'asking' || state.kind === 'sending'}
+          onClick={() => void start()}
+        >
+          {state.kind === 'asking'
+            ? 'Waiting for the microphone…'
+            : state.kind === 'sending'
+              ? 'Sending…'
+              : 'Start recording'}
+        </button>
+      )}
+      {state.kind === 'problem' && (
+        <p className="error" role="alert" data-testid="voice-problem">
+          {state.message}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function isVoiceResult(value: unknown): value is VoiceResult {
+  return !!value && typeof value === 'object' && Array.isArray((value as VoiceResult).ideas);
+}
+
+/** The ideas heard, to edit, untick and add as stickies (Bonus 2: "preview, then add"). */
+function VoicePreview({
+  result,
+  added,
+  canEdit,
+  onAdd,
+}: {
+  result: VoiceResult;
+  added: number | undefined;
+  canEdit: boolean;
+  onAdd: (ideas: string[]) => void;
+}) {
+  const [ideas, setIdeas] = useState(() => result.ideas.map((text) => ({ text, keep: true })));
+  const kept = ideas.filter((idea) => idea.keep && idea.text.trim()).map((idea) => idea.text.trim());
+  return (
+    <div className="voice-preview" data-testid="voice-preview">
+      <details>
+        <summary>Transcript</summary>
+        <p>{result.transcript || '(nothing heard)'}</p>
+        {result.transcribedBy === 'demo' && (
+          <p className="muted">Demo AI, no key set: this is a sample transcript, not your recording.</p>
+        )}
+      </details>
+      {added !== undefined ? (
+        <p className="notice">
+          Added {added} {added === 1 ? 'sticky' : 'stickies'}.
+        </p>
+      ) : (
+        <>
+          <ul className="voice-ideas" aria-label="Ideas heard">
+            {ideas.map((idea, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: the list is fixed once heard; only its texts change
+              <li key={index} className="voice-idea">
+                <input
+                  type="checkbox"
+                  checked={idea.keep}
+                  aria-label={`Add idea ${index + 1}`}
+                  onChange={(event) =>
+                    setIdeas((list) =>
+                      list.map((item, i) => (i === index ? { ...item, keep: event.target.checked } : item)),
+                    )
+                  }
+                />
+                <input
+                  type="text"
+                  value={idea.text}
+                  maxLength={200}
+                  aria-label={`Idea ${index + 1}`}
+                  data-testid="voice-idea"
+                  onChange={(event) =>
+                    setIdeas((list) =>
+                      list.map((item, i) => (i === index ? { ...item, text: event.target.value } : item)),
+                    )
+                  }
+                />
+              </li>
+            ))}
+          </ul>
+          {canEdit && (
+            <button
+              type="button"
+              className="button primary compact"
+              data-testid="voice-add"
+              disabled={kept.length === 0}
+              onClick={() => onAdd(kept)}
+            >
+              Add {kept.length} {kept.length === 1 ? 'sticky' : 'stickies'}
+            </button>
+          )}
+        </>
+      )}
     </div>
   );
 }

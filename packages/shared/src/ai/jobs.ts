@@ -4,7 +4,7 @@ import { z } from 'zod';
  * AI jobs (section 6). A job is created by the API, claimed and run by the worker (which calls the model), and its
  * result is applied by the server as one edit. The job id is also the batch id, so a retry can never apply twice.
  */
-export const AI_JOB_KINDS = ['cluster', 'diagram', 'summary'] as const;
+export const AI_JOB_KINDS = ['cluster', 'diagram', 'summary', 'critique', 'voice'] as const;
 export type AiJobKind = (typeof AI_JOB_KINDS)[number];
 
 /** Section 6's states, in order. The last three are final. */
@@ -58,6 +58,14 @@ export const summaryInputSchema = z.strictObject({
   objectIds: z.array(z.string().min(1).max(64)).max(500).optional(),
   viewport: viewportSchema,
 });
+/** Bonus 1, "Critique my system design": the selected diagram, or the whole board without a selection. */
+export const critiqueInputSchema = z.strictObject({
+  objectIds: z.array(z.string().min(1).max(64)).max(500).optional(),
+  viewport: viewportSchema,
+});
+/** As stored on the job: the exact shapes and connectors read (their order gives the aliases n1, n2...). */
+export type CritiqueInput = { objectIds: string[]; viewport: ViewportBox };
+
 /** As stored on the job: always the exact objects (their order gives the aliases o1, o2...). */
 export type SummaryInput = { objectIds: string[]; viewport: ViewportBox };
 
@@ -65,6 +73,7 @@ export const createAiJobSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('cluster'), input: clusterInputSchema }),
   z.strictObject({ kind: z.literal('diagram'), input: diagramInputSchema }),
   z.strictObject({ kind: z.literal('summary'), input: summaryInputSchema }),
+  z.strictObject({ kind: z.literal('critique'), input: critiqueInputSchema }),
 ]);
 export type CreateAiJob = z.infer<typeof createAiJobSchema>;
 
@@ -94,6 +103,8 @@ export interface AiJobInfo {
   error: string | null;
   /** A short account of what was applied, when done ("4 themes, 12 stickies arranged"). */
   outcome: string | null;
+  /** What a job hands back instead of a board edit (voice: the transcript and ideas to preview). */
+  result: unknown;
   createdAt: string;
   updatedAt: string;
 }

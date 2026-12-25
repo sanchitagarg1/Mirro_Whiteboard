@@ -8,7 +8,7 @@ import {
 } from '@mirro/shared';
 import { and, asc, desc, eq, inArray, lt, notInArray, or, sql } from 'drizzle-orm';
 import type { Db } from './client';
-import { aiJobs } from './schema';
+import { aiJobAudio, aiJobs } from './schema';
 
 export type AiJobRow = typeof aiJobs.$inferSelect;
 
@@ -33,6 +33,7 @@ export function toAiJobInfo(row: AiJobRow): AiJobInfo {
     provider: (row.provider as AiProviderName | null) ?? null,
     error: row.error,
     outcome: row.outcome,
+    result: row.result ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -135,7 +136,13 @@ export async function heartbeatAiJob(
 export async function updateAiJob(
   db: Db,
   id: string,
-  change: { state: AiJobState; error?: string | null; outcome?: string | null; provider?: AiProviderName | null },
+  change: {
+    state: AiJobState;
+    error?: string | null;
+    outcome?: string | null;
+    provider?: AiProviderName | null;
+    result?: unknown;
+  },
   now = new Date(),
 ): Promise<AiJobRow | null> {
   const final = FINAL_AI_JOB_STATES.includes(change.state);
@@ -188,6 +195,7 @@ export async function retryAiJob(db: Db, boardId: string, id: string, now = new 
       state: 'queued',
       error: null,
       outcome: null,
+      result: null,
       leaseOwner: null,
       leaseExpiresAt: null,
       attempts: 0,
@@ -215,4 +223,23 @@ export async function releaseAiJob(db: Db, id: string, workerId: string, now = n
     .where(and(eq(aiJobs.id, id), eq(aiJobs.leaseOwner, workerId), inArray(aiJobs.state, RUNNING)))
     .returning();
   return row ?? null;
+}
+
+/** Stores a voice job's recording (Bonus 2). */
+export async function saveJobAudio(db: Db, jobId: string, contentType: string, data: Uint8Array): Promise<void> {
+  await db.insert(aiJobAudio).values({ jobId, contentType, data });
+}
+
+export async function getJobAudio(db: Db, jobId: string): Promise<{ contentType: string; data: Uint8Array } | null> {
+  const [row] = await db
+    .select({ contentType: aiJobAudio.contentType, data: aiJobAudio.data })
+    .from(aiJobAudio)
+    .where(eq(aiJobAudio.jobId, jobId))
+    .limit(1);
+  return row ?? null;
+}
+
+/** Forgets a recording once its job no longer needs it (done or cancelled). */
+export async function deleteJobAudio(db: Db, jobId: string): Promise<void> {
+  await db.delete(aiJobAudio).where(eq(aiJobAudio.jobId, jobId));
 }

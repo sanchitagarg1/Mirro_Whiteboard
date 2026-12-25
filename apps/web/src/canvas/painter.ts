@@ -3,7 +3,7 @@ import type { TextCache } from './text-cache';
 
 /**
  * Draws display items in board coordinates (the caller sets the camera transform). Kept free of state so the SVG
- * exporter in P8 can mirror it item by item.
+ * exporter (P8) can mirror it item by item; text layout is shared with it (`placeText`).
  */
 export interface PaintContext {
   ctx: CanvasRenderingContext2D;
@@ -69,19 +69,7 @@ function paintShape(pc: PaintContext, item: Extract<DisplayItem, { kind: 'shape'
     ctx.stroke();
   }
 
-  if (item.text !== '' && !tiny) {
-    const padding = item.shape === 'text' ? 0 : TEXT_PADDING;
-    paintText(pc, item.text, {
-      x: item.x + padding,
-      y: item.y + padding,
-      w: Math.max(item.w - padding * 2, 1),
-      h: Math.max(item.h - padding * 2, 1),
-      fontSize: item.fontSize,
-      color: paint.text,
-      align: item.align,
-      clip: item.shape !== 'text',
-    });
-  }
+  if (item.text !== '' && !tiny) paintText(pc, item.text, shapeTextBox(item, paint.text));
 }
 
 function paintFrame(pc: PaintContext, item: Extract<DisplayItem, { kind: 'frame' }>): void {
@@ -103,6 +91,19 @@ function paintFrame(pc: PaintContext, item: Extract<DisplayItem, { kind: 'frame'
   }
 }
 
+/** The arrowhead of a connector: three points at its `to` end. Shared with the SVG exporter. */
+export function arrowHead(from: { x: number; y: number }, to: { x: number; y: number }, size = 12) {
+  const angle = Math.atan2(to.y - from.y, to.x - from.x);
+  return [
+    to,
+    { x: to.x - size * Math.cos(angle - Math.PI / 7), y: to.y - size * Math.sin(angle - Math.PI / 7) },
+    { x: to.x - size * Math.cos(angle + Math.PI / 7), y: to.y - size * Math.sin(angle + Math.PI / 7) },
+  ];
+}
+
+/** The background behind a connector's label (the board's own background colour). */
+export const BOARD_BACKGROUND: Record<Theme, string> = { light: '#f7f6f2', dark: '#151918' };
+
 function paintConnector(pc: PaintContext, item: Extract<DisplayItem, { kind: 'connector' }>): void {
   const { ctx, zoom } = pc;
   const paint = paintFor(item.color, 'line', pc.theme);
@@ -116,12 +117,11 @@ function paintConnector(pc: PaintContext, item: Extract<DisplayItem, { kind: 'co
   ctx.lineTo(to.x, to.y);
   ctx.stroke();
 
-  const angle = Math.atan2(to.y - from.y, to.x - from.x);
-  const size = 12;
+  const [tip, left, right] = arrowHead(from, to);
   ctx.beginPath();
-  ctx.moveTo(to.x, to.y);
-  ctx.lineTo(to.x - size * Math.cos(angle - Math.PI / 7), to.y - size * Math.sin(angle - Math.PI / 7));
-  ctx.lineTo(to.x - size * Math.cos(angle + Math.PI / 7), to.y - size * Math.sin(angle + Math.PI / 7));
+  ctx.moveTo(tip?.x ?? to.x, tip?.y ?? to.y);
+  ctx.lineTo(left?.x ?? to.x, left?.y ?? to.y);
+  ctx.lineTo(right?.x ?? to.x, right?.y ?? to.y);
   ctx.closePath();
   ctx.fill();
 
@@ -129,7 +129,7 @@ function paintConnector(pc: PaintContext, item: Extract<DisplayItem, { kind: 'co
     const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
     ctx.font = `${item.fontSize}px ${FONT_FAMILY}`;
     const width = ctx.measureText(item.text).width;
-    ctx.fillStyle = pc.theme === 'dark' ? '#151918' : '#f7f6f2';
+    ctx.fillStyle = BOARD_BACKGROUND[pc.theme];
     ctx.fillRect(mid.x - width / 2 - 4, mid.y - item.fontSize * 0.7, width + 8, item.fontSize * 1.4);
     ctx.fillStyle = paint.text;
     ctx.textAlign = 'center';
@@ -138,7 +138,7 @@ function paintConnector(pc: PaintContext, item: Extract<DisplayItem, { kind: 'co
   }
 }
 
-interface TextBox {
+export interface TextBox {
   x: number;
   y: number;
   w: number;
@@ -149,25 +149,63 @@ interface TextBox {
   clip: boolean;
 }
 
-function paintText(pc: PaintContext, text: string, box: TextBox): void {
-  const { ctx, zoom } = pc;
+/** A wrapped line, and where its top-left (or top-centre) goes. */
+export interface PlacedLine {
+  text: string;
+  x: number;
+  y: number;
+}
+
+/**
+ * Where each wrapped line of a text box goes: how many fit (a clipped box ends its last line with an ellipsis),
+ * vertical centring, and the x of each line. Shared by the canvas painter and the SVG exporter, so an export lays
+ * text out exactly like the screen (section 7).
+ */
+export function placeText(lines: readonly string[], box: TextBox): PlacedLine[] {
   const lineHeight = box.fontSize * LINE_HEIGHT;
-  const font = `${box.fontSize}px ${FONT_FAMILY}`;
-  const lines = pc.text.lines(ctx, font, box.w, text);
   const maxLines = box.clip ? Math.max(1, Math.floor(box.h / lineHeight)) : lines.length;
   const shown = lines.slice(0, maxLines);
   const blockHeight = shown.length * lineHeight;
   const top = box.align === 'center' ? box.y + Math.max(0, (box.h - blockHeight) / 2) : box.y;
+  const x = box.align === 'center' ? box.x + box.w / 2 : box.x;
+  return shown.map((line, index) => ({
+    text: index === shown.length - 1 && shown.length < lines.length ? `${line.replace(/\s*$/, '')}…` : line,
+    x,
+    y: top + index * lineHeight + (lineHeight - box.fontSize) / 2,
+  }));
+}
+
+/** The text box of a shape: inside its padding (text objects have none), clipped except for text objects. */
+export function shapeTextBox(item: Extract<DisplayItem, { kind: 'shape' }>, color: string): TextBox {
+  const padding = item.shape === 'text' ? 0 : TEXT_PADDING;
+  return {
+    x: item.x + padding,
+    y: item.y + padding,
+    w: Math.max(item.w - padding * 2, 1),
+    h: Math.max(item.h - padding * 2, 1),
+    fontSize: item.fontSize,
+    color,
+    align: item.align,
+    clip: item.shape !== 'text',
+  };
+}
+
+function paintText(pc: PaintContext, text: string, box: TextBox): void {
+  const { ctx, zoom } = pc;
+  const lineHeight = box.fontSize * LINE_HEIGHT;
+  const font = `${box.fontSize}px ${FONT_FAMILY}`;
+  const placed = placeText(pc.text.lines(ctx, font, box.w, text), box);
 
   if (box.fontSize * zoom < MIN_READABLE_PX) {
     // Too small to read: suggest the text with faint bars, far cheaper than drawing glyphs.
     ctx.fillStyle = box.color;
     ctx.globalAlpha = 0.25;
-    shown.forEach((line, index) => {
-      const width = Math.min(box.w, line.length * box.fontSize * 0.5);
+    for (const line of placed) {
+      const width = Math.min(box.w, line.text.length * box.fontSize * 0.5);
       const x = box.align === 'center' ? box.x + (box.w - width) / 2 : box.x;
-      ctx.fillRect(x, top + index * lineHeight + lineHeight * 0.3, width, lineHeight * 0.4);
-    });
+      const lineTop = line.y - (lineHeight - box.fontSize) / 2;
+      ctx.fillRect(x, lineTop + lineHeight * 0.3, width, lineHeight * 0.4);
+    }
     ctx.globalAlpha = 1;
     return;
   }
@@ -176,11 +214,7 @@ function paintText(pc: PaintContext, text: string, box: TextBox): void {
   ctx.fillStyle = box.color;
   ctx.textBaseline = 'top';
   ctx.textAlign = box.align === 'center' ? 'center' : 'left';
-  const x = box.align === 'center' ? box.x + box.w / 2 : box.x;
-  shown.forEach((line, index) => {
-    const truncated = index === shown.length - 1 && shown.length < lines.length ? `${line.replace(/\s*$/, '')}…` : line;
-    ctx.fillText(truncated, x, top + index * lineHeight + (lineHeight - box.fontSize) / 2);
-  });
+  for (const line of placed) ctx.fillText(line.text, line.x, line.y);
 }
 
 function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {

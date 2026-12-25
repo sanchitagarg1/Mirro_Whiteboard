@@ -1,5 +1,5 @@
 import type { AiJobInfo, AiJobState, AiProviderName, AiWorkerInfo, CreateAiJob } from '@mirro/shared';
-import { api } from './api';
+import { ApiError, api } from './api';
 
 /** The AI jobs API (section 6). `token`: the tab's own token (guests, eval links), or null for the sign-in. */
 export const listAiJobs = (boardId: string, token: string | null) =>
@@ -41,6 +41,8 @@ export const JOB_KIND_LABELS: Record<AiJobInfo['kind'], string> = {
   cluster: 'Cluster stickies',
   diagram: 'Draw a diagram',
   summary: 'Summarize',
+  critique: 'Review the design',
+  voice: 'Voice to stickies',
 };
 
 /** How a finished job is named in a sentence ("Your AI diagram is done"). */
@@ -48,4 +50,20 @@ export const JOB_KIND_NOUNS: Record<AiJobInfo['kind'], string> = {
   cluster: 'clustering',
   diagram: 'diagram',
   summary: 'summary',
+  critique: 'design review',
+  voice: 'voice notes',
 };
+
+/** Voice to stickies (Bonus 2): uploads a recording as it is (audio/webm in most browsers). */
+export async function uploadVoice(boardId: string, token: string | null, audio: Blob): Promise<{ job: AiJobInfo }> {
+  const response = await fetch(`/api/boards/${boardId}/ai/voice`, {
+    method: 'POST',
+    headers: { 'content-type': audio.type || 'audio/webm', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: audio,
+  });
+  const data = (await response.json().catch(() => ({}))) as { error?: string; message?: string; job?: AiJobInfo };
+  if (!response.ok || !data.job) {
+    throw new ApiError(response.status, data.error ?? 'error', data.message ?? 'the recording could not be sent');
+  }
+  return { job: data.job };
+}

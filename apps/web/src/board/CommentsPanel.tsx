@@ -1,6 +1,8 @@
 import {
   bodySegments,
+  CATEGORY_LABELS,
   type CommentInfo,
+  getAiBatch,
   getObject,
   mentionText,
   type NotificationInfo,
@@ -37,8 +39,11 @@ export function CommentsPanel({
   me,
   canComment,
   canModerate,
+  canEdit,
   focusThreadId,
   onShowThread,
+  onFixApplied,
+  onUndoFix,
   onClose,
 }: {
   store: CommentsStore;
@@ -47,8 +52,14 @@ export function CommentsPanel({
   me: { id: string };
   canComment: boolean;
   canModerate: boolean;
+  /** Editors and owners may apply an AI finding's fix (it edits the board). */
+  canEdit: boolean;
   focusThreadId: string | null;
   onShowThread: (thread: ThreadInfo) => void;
+  /** After "Apply fix": the AI batch it made. */
+  onFixApplied: (batchId: string, label: string) => void;
+  /** "Undo fix": undoes that batch for everyone. */
+  onUndoFix: (batchId: string) => void;
   onClose: () => void;
 }) {
   const { threads, people } = useSyncExternalStore(store.subscribe, store.getSnapshot);
@@ -90,6 +101,16 @@ export function CommentsPanel({
           {error}
         </p>
       )}
+      {canComment && open > 0 && view === 'open' && (
+        <button
+          type="button"
+          className="button compact resolve-all"
+          data-testid="resolve-all"
+          onClick={() => void act(() => store.resolveAll())}
+        >
+          Resolve all ({open})
+        </button>
+      )}
       <fieldset className="ai-tabs">
         <legend className="visually-hidden">Which threads</legend>
         <button type="button" className="button compact" aria-pressed={view === 'open'} onClick={() => setView('open')}>
@@ -121,6 +142,9 @@ export function CommentsPanel({
               onShow={() => onShowThread(thread)}
               act={act}
               store={store}
+              canEdit={canEdit}
+              onFixApplied={onFixApplied}
+              onUndoFix={onUndoFix}
             />
           ))}
         </ul>
@@ -188,7 +212,13 @@ function Thread({
   onShow,
   act,
   store,
+  canEdit,
+  onFixApplied,
+  onUndoFix,
 }: {
+  canEdit: boolean;
+  onFixApplied: (batchId: string, label: string) => void;
+  onUndoFix: (batchId: string) => void;
   thread: ThreadInfo;
   session: BoardSession;
   people: PersonInfo[];
@@ -212,6 +242,15 @@ function Thread({
       data-thread-id={thread.id}
       data-resolved={thread.resolvedAt ? 'true' : 'false'}
     >
+      {thread.ai && (
+        <p className="finding-badges">
+          <span className={`badge severity-${thread.ai.severity}`} data-testid="finding-severity">
+            {thread.ai.severity}
+          </span>
+          <span className="badge">{CATEGORY_LABELS[thread.ai.category]}</span>
+          <span className="muted">AI finding</span>
+        </p>
+      )}
       <button type="button" className="thread-target" onClick={onShow}>
         {targetLabel(session, thread)}
       </button>
@@ -227,6 +266,31 @@ function Thread({
         ))}
       </ol>
       {thread.resolvedAt && <p className="muted">Resolved by {thread.resolvedByName ?? 'someone'}.</p>}
+      {canEdit && thread.ai?.addComponent && !thread.ai.fixBatchId && (
+        <button
+          type="button"
+          className="button primary compact"
+          data-testid="apply-fix"
+          onClick={() =>
+            void act(async () => {
+              const label = thread.ai?.addComponent?.label ?? '';
+              onFixApplied(await store.applyFix(thread.id), label);
+            })
+          }
+        >
+          Apply fix: add “{thread.ai.addComponent.label}”
+        </button>
+      )}
+      {canEdit && thread.ai?.fixBatchId && getAiBatch(session.doc, thread.ai.fixBatchId)?.status === 'applied' && (
+        <button
+          type="button"
+          className="button compact"
+          data-testid="undo-fix"
+          onClick={() => onUndoFix(thread.ai?.fixBatchId as string)}
+        >
+          Undo fix
+        </button>
+      )}
       {canComment && (
         <>
           {!thread.resolvedAt && (
@@ -471,10 +535,12 @@ export function CommentPins({
     <div className="comment-pins">
       {threads
         .filter((thread) => !thread.resolvedAt)
-        .map((thread) => {
+        .map((thread, _index, open) => {
           const box = thread.objectId ? canvas.view.screenBoxOf(thread.objectId) : undefined;
+          const sameShape = open.filter((other) => other.objectId === thread.objectId && thread.objectId);
+          const offset = Math.max(0, sameShape.indexOf(thread)) * 30;
           const at = box
-            ? { x: box.x + box.w - 8, y: box.y - 16 }
+            ? { x: box.x + box.w - 8 - offset, y: box.y - 16 }
             : canvas.view.toScreenPoint({ x: thread.x, y: thread.y });
           if (at.x < -40 || at.y < -40 || at.x > viewport.width + 40 || at.y > viewport.height + 40) return null;
           return (

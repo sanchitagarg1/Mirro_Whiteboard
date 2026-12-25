@@ -4,11 +4,19 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { HocuspocusProvider } from '@hocuspocus/provider';
-import { aiJobs, claimAiJob, type Database, getAiJob, openDatabase, setBoardMember } from '@mirro/db';
+import { aiJobs, claimAiJob, type Database, getAiJob, getJobAudio, openDatabase, setBoardMember } from '@mirro/db';
 import { createLogger, type Logger } from '@mirro/runtime';
-import { AI_JOB_MESSAGE, type AiJobInfo, type AiJobState, getAiBatch, getObjects, WS_PATHS } from '@mirro/shared';
+import {
+  AI_JOB_MESSAGE,
+  type AiJobInfo,
+  type AiJobState,
+  getAiBatch,
+  getObjects,
+  type ThreadInfo,
+  WS_PATHS,
+} from '@mirro/shared';
 import { createSyncServer, type SyncServer } from '@mirro/sync';
-import { type AiProvider, demoProvider, ProviderError, providerChain } from '@mirro/worker/ai';
+import { type AiProvider, demoProvider, demoTranscriber, ProviderError, providerChain } from '@mirro/worker/ai';
 import { createInternalClient } from '@mirro/worker/internal-client';
 import { createJobRunner } from '@mirro/worker/jobs';
 import { eq } from 'drizzle-orm';
@@ -117,6 +125,7 @@ const runner = (provider: AiProvider = demoProvider(), workerId = 'test-worker')
     workerId,
     logger,
     heartbeatMs: 40,
+    transcriber: demoTranscriber(),
   });
 
 const startJob = async (session: Session, stickyIds: string[], token = session.editor_token) =>
@@ -490,6 +499,10 @@ describe('AI diagrams and summaries (section 6 (b) and (c))', () => {
       objectIds: [outside, inside], // reading order: top to bottom, then left to right
       viewport: view,
     });
+    // Not run here: cancelled, so a later test's worker never picks them up instead of its own job.
+    for (const job of [selected, whole]) {
+      await call(session.editor_token, 'POST', `/api/boards/${session.board_id}/ai/jobs/${job.body.job.id}/cancel`);
+    }
   });
 
   it('refuses a diagram without a description, and a summary of an empty board', async () => {
@@ -499,5 +512,151 @@ describe('AI diagrams and summaries (section 6 (b) and (c))', () => {
     const empty = await start(session, { kind: 'summary', input: { viewport: view } });
     expect(empty.status).toBe(400);
     expect(empty.body.message).toBe('there is nothing written to summarise');
+  });
+});
+
+describe('Critique my system design (Bonus 1)', () => {
+  const view = { x: 0, y: 0, w: 1200, h: 800 };
+
+  async function designBoard() {
+    const session: Session = (await call(null, 'POST', '/api/eval/session')).body;
+    const board = `/api/boards/${session.board_id}`;
+    const add = async (body: Record<string, unknown>) =>
+      (await call(session.editor_token, 'POST', `${board}/objects`, body)).body.id as string;
+    const web = await add({ type: 'ellipse', x: 0, y: 0, w: 170, h: 80, text: 'Web app' });
+    const api = await add({ type: 'rect', x: 300, y: 0, w: 180, h: 80, text: 'Orders API' });
+    const db = await add({ type: 'ellipse', x: 600, y: 0, w: 180, h: 90, text: 'Orders database' });
+    await add({ type: 'connector', x: 170, y: 40, w: 130, h: 0, text: 'HTTPS', from: web, to: api });
+    await add({ type: 'connector', x: 480, y: 40, w: 120, h: 0, text: 'SQL', from: api, to: db });
+    return { session, board, web, api, db };
+  }
+
+  it('findings are posted as comment threads by Mirro AI, pinned to real shapes, once per job', async () => {
+    const { session, board, web, api, db } = await designBoard();
+    const created = await call(session.editor_token, 'POST', `${board}/ai/jobs`, {
+      kind: 'critique',
+      input: { viewport: view },
+    });
+    expect(created.status).toBe(202);
+    expect(await runner().runOnce()).toBe(true);
+    const job = await jobOf(session, created.body.job.id);
+    expect(job).toMatchObject({ state: 'done', provider: 'demo' });
+    expect(job.outcome).toMatch(/^\d+ findings posted as comments$/);
+
+    const threads = (await call(session.viewer_token, 'GET', `${board}/comments`)).body.threads as ThreadInfo[];
+    expect(threads.length).toBeGreaterThanOrEqual(3);
+    const shapes = new Set([web, api, db]);
+    for (const thread of threads) {
+      expect(thread.comments[0]).toMatchObject({ authorName: 'Mirro AI', authorId: null });
+      expect(thread.ai).toMatchObject({ jobId: job.id, provider: 'demo', fixBatchId: null });
+      expect(shapes.has(thread.objectId ?? '')).toBe(true); // pinned to a shape of the design
+      for (const target of thread.ai?.targets ?? []) expect(shapes.has(target)).toBe(true);
+    }
+    const spof = threads.find((t) => t.ai?.category === 'single-point-of-failure');
+    expect(spof?.comments[0]?.body).toContain('High · Single point of failure: One Orders database for everything');
+    expect(spof?.objectId).toBe(db);
+    // No board edit: no version was saved for a critique.
+    expect((await call(session.viewer_token, 'GET', `${board}/versions`)).body.versions).toEqual([]);
+
+    // A crash mid-apply: the job is taken again, and finds its threads already posted.
+    await database.db
+      .update(aiJobs)
+      .set({ state: 'applying', leaseOwner: 'gone', leaseExpiresAt: new Date(Date.now() - 1_000) })
+      .where(eq(aiJobs.id, job.id));
+    expect(await runner().runOnce()).toBe(true);
+    expect(await jobOf(session, job.id)).toMatchObject({ state: 'done', outcome: 'already applied' });
+    expect((await call(session.viewer_token, 'GET', `${board}/comments`)).body.threads).toHaveLength(threads.length);
+  });
+
+  it('"Apply fix" adds the missing component as an undoable AI batch; "Resolve all" closes the findings', async () => {
+    const { session, board, db } = await designBoard();
+    const created = await call(session.editor_token, 'POST', `${board}/ai/jobs`, {
+      kind: 'critique',
+      input: { viewport: view },
+    });
+    expect(await runner().runOnce()).toBe(true);
+    const threads = (await call(session.viewer_token, 'GET', `${board}/comments`)).body.threads as ThreadInfo[];
+    const spof = threads.find((t) => t.ai?.addComponent?.label === 'Read replica') as ThreadInfo;
+    const url = `${board}/comments/${spof.id}/apply-fix`;
+
+    expect((await call(session.commenter_token, 'POST', url)).status).toBe(403); // a board edit: editors and owners
+    const applied = await call(session.editor_token, 'POST', url);
+    expect(applied.status).toBe(200);
+    expect(applied.body.batchId).toBe(`${spof.id}-fix`);
+    expect(applied.body.thread).toMatchObject({ resolvedByName: 'Eval editor', ai: { fixBatchId: `${spof.id}-fix` } });
+    expect(applied.body.thread.comments.at(-1).body).toBe('Applied the suggested fix: added “Read replica”.');
+    const objects = await sync.withBoard(session.board_id, {}, (doc) => getObjects(doc));
+    expect(objects.find((o) => o.id === `${spof.id}-fix-n1`)).toMatchObject({ type: 'ellipse', text: 'Read replica' });
+    expect(objects.find((o) => o.id === `${spof.id}-fix-e1`)).toMatchObject({ type: 'connector', to: db });
+    expect((await call(session.editor_token, 'POST', url)).status).toBe(409); // once
+    const versions = (await call(session.viewer_token, 'GET', `${board}/versions`)).body.versions;
+    expect(versions[0]).toMatchObject({ kind: 'pre-ai', name: 'Before AI fix' });
+
+    // Like any AI change, anyone can undo it.
+    const batch = await sync.withBoard(session.board_id, {}, (doc) => getAiBatch(doc, `${spof.id}-fix`));
+    expect(batch).toMatchObject({ kind: 'critique', status: 'applied', requestedByName: 'Eval editor' });
+
+    expect((await call(session.viewer_token, 'POST', `${board}/comments/resolve-all`, {})).status).toBe(403);
+    const resolved = await call(session.commenter_token, 'POST', `${board}/comments/resolve-all`, {
+      jobId: created.body.job.id,
+    });
+    expect(resolved.body.resolved).toBe(threads.length - 1); // the applied one was already resolved
+    const after = (await call(session.viewer_token, 'GET', `${board}/comments`)).body.threads as ThreadInfo[];
+    expect(after.every((t) => t.resolvedAt)).toBe(true);
+  });
+});
+
+describe('Voice to stickies (Bonus 2)', () => {
+  const upload = (token: string, boardId: string, body: Uint8Array | string, type = 'audio/webm;codecs=opus') =>
+    fetch(`http://${base}/api/boards/${boardId}/ai/voice`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': type },
+      body,
+    });
+  const recording = new Uint8Array([26, 69, 223, 163, ...new Array(2000).fill(7)]);
+
+  it('a recording becomes ideas for the person who recorded it; nothing is added to the board by the server', async () => {
+    const session: Session = (await call(null, 'POST', '/api/eval/session')).body;
+    const response = await upload(session.editor_token, session.board_id, recording);
+    expect(response.status).toBe(202);
+    const { job } = (await response.json()) as { job: AiJobInfo };
+    expect(job).toMatchObject({ kind: 'voice', state: 'queued', result: null });
+    expect((await getJobAudio(database.db, job.id))?.data).toHaveLength(recording.length);
+
+    expect(await runner().runOnce()).toBe(true);
+    const done = await jobOf(session, job.id);
+    expect(done).toMatchObject({ state: 'done', provider: 'demo', outcome: '4 ideas to review' });
+    expect(done.result).toMatchObject({
+      transcribedBy: 'demo',
+      ideas: [
+        'Add a dark mode for late-night users',
+        'The checkout is too slow on mobile',
+        'Run a short survey with ten customers next week',
+        'Offer a free trial for teams',
+      ],
+    });
+    expect(await getJobAudio(database.db, job.id)).toBeNull(); // transcribed: the recording is gone
+    expect((await call(session.viewer_token, 'GET', `/api/boards/${session.board_id}/objects`)).body.objects).toEqual(
+      [],
+    );
+    expect((await call(session.viewer_token, 'GET', `/api/boards/${session.board_id}/versions`)).body.versions).toEqual(
+      [],
+    );
+  });
+
+  it('only editors and owners; only audio; not empty; not too large', async () => {
+    const session: Session = (await call(null, 'POST', '/api/eval/session')).body;
+    expect((await upload(session.commenter_token, session.board_id, recording)).status).toBe(403);
+    expect((await upload(session.viewer_token, session.board_id, recording)).status).toBe(403);
+    expect((await upload(session.editor_token, session.board_id, 'hello', 'text/plain')).status).toBe(400);
+    expect((await upload(session.editor_token, session.board_id, new Uint8Array(0))).status).toBe(400);
+    // In process: over a socket the server answers 413 and closes before the client has finished sending.
+    const tooLarge = await app.inject({
+      method: 'POST',
+      url: `/api/boards/${session.board_id}/ai/voice`,
+      headers: { authorization: `Bearer ${session.editor_token}`, 'content-type': 'audio/webm' },
+      payload: Buffer.alloc(10 * 1024 * 1024 + 1),
+    });
+    expect(tooLarge.statusCode).toBe(413);
   });
 });

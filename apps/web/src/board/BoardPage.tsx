@@ -1,11 +1,15 @@
 import {
   type AiJobInfo,
+  addIdeaStickies,
+  applyTemplate,
+  asOneUndoStep,
   COOKIE_SESSION_TOKEN,
   describeKept,
   getAiBatch,
   getObject,
   getObjects,
   type NotificationInfo,
+  type TemplateId,
   type ThreadInfo,
   unionBounds,
 } from '@mirro/shared';
@@ -23,9 +27,11 @@ import { AiJobs } from './ai-jobs';
 import { BoardSession, type ConnectionState, type Participant } from './board-session';
 import { CommentPins, CommentsPanel, NotificationsButton, NotificationToast } from './CommentsPanel';
 import { CommentsStore } from './comments-store';
+import { ExportDialog } from './ExportDialog';
 import { HistoryPanel } from './HistoryPanel';
 import { JoinView } from './JoinView';
 import { SharePanel } from './SharePanel';
+import { TemplatesDialog } from './TemplatesDialog';
 
 type Problem = { title: string; detail: string };
 
@@ -161,6 +167,9 @@ function BoardView({
   const [session, setSession] = useState<BoardSession | null>(null);
   const [sharing, setSharing] = useState(false);
   const [history, setHistory] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [templates, setTemplates] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [panel, setPanel] = useState<'ai' | 'comments' | null>(null);
   const aiOpen = panel === 'ai';
   const [comments, setComments] = useState<CommentsStore | null>(null);
@@ -251,15 +260,19 @@ function BoardView({
       setPanel('ai');
       setAiError(null);
       const viewport = canvas.view.visibleWorld();
+      if (request.kind === 'voice') {
+        // The recorder shows a failure itself, next to where the person is recording.
+        return aiJobs.startVoice(request.audio).then(() => undefined);
+      }
       const job =
         request.kind === 'cluster'
           ? aiJobs.start({ kind: 'cluster', input: { stickyIds: request.stickyIds } })
           : request.kind === 'diagram'
             ? aiJobs.start({ kind: 'diagram', input: { prompt: request.prompt, viewport } })
             : aiJobs.start({
-                kind: 'summary',
+                kind: request.kind,
                 input: { viewport, ...(request.objectIds ? { objectIds: request.objectIds } : {}) },
-              });
+              } as Parameters<AiJobs['start']>[0]);
       job.catch((caught: unknown) => setAiError(friendlyError(caught)));
     },
     [aiJobs, canvas],
@@ -312,6 +325,24 @@ function BoardView({
     [boardId, openThread],
   );
 
+  /** Adds a template next to the view as one change of this person's (Ctrl+Z removes it), and shows it. */
+  const addTemplate = useCallback(
+    (id: TemplateId) => {
+      if (!session || !canvas) return;
+      const ids = asOneUndoStep(session.undo, () =>
+        applyTemplate(session.doc, id, canvas.view.visibleWorld(), {
+          origin: session.localOrigin,
+          createdBy: me.user.id,
+        }),
+      );
+      const added = ids.flatMap((objectId) => getObject(session.doc, objectId) ?? []);
+      const bounds = unionBounds(added.map((o) => ({ minX: o.x, minY: o.y, maxX: o.x + o.w, maxY: o.y + o.h })));
+      if (bounds) canvas.view.showBounds(bounds, coveredByAiPanel());
+      setNotice('Template added. Ctrl+Z removes it.');
+    },
+    [session, canvas, me.user.id],
+  );
+
   const snapshot = useSyncExternalStore(session?.subscribe ?? noSubscription, session?.getSnapshot ?? noSnapshot);
   // With changes the server refused (edit access lost while offline), the page waits for the person to download or
   // let go of them before it moves on; nothing made offline disappears silently.
@@ -345,7 +376,7 @@ function BoardView({
         {session && <ConnectionBadge session={session} />}
         <span className="you" title="You">
           <Avatar name={me.user.name} color={me.user.color} />
-          <span>
+          <span className="you-name">
             {me.user.name} <span className="muted">· {me.role}</span>
           </span>
         </span>
@@ -370,14 +401,46 @@ function BoardView({
           Comments
         </button>
         {comments && <NotificationsButton store={comments} boardId={boardId} onOpen={openNotification} />}
-        <button type="button" className="button compact" onClick={() => setHistory(true)}>
-          History
+        <button
+          type="button"
+          className="button compact bar-more-toggle"
+          aria-expanded={moreOpen}
+          aria-controls="bar-secondary"
+          onClick={() => setMoreOpen((open) => !open)}
+        >
+          More
         </button>
-        {me.canManage && !me.board?.isEval && (
-          <button type="button" className="button primary compact" onClick={() => setSharing(true)}>
-            Share
+        {/* On phones these fold behind "More"; elsewhere they sit in the bar like the rest. */}
+        <div id="bar-secondary" className={`bar-secondary${moreOpen ? ' open' : ''}`}>
+          {me.canEdit && (
+            <button
+              type="button"
+              className="button compact"
+              onClick={() => setTemplates(true)}
+              disabled={!canvas}
+              data-testid="templates-button"
+            >
+              Templates
+            </button>
+          )}
+          <button type="button" className="button compact" onClick={() => setHistory(true)}>
+            History
           </button>
-        )}
+          <button
+            type="button"
+            className="button compact"
+            onClick={() => setExporting(true)}
+            disabled={!canvas}
+            data-testid="export-button"
+          >
+            Export
+          </button>
+          {me.canManage && !me.board?.isEval && (
+            <button type="button" className="button primary compact" onClick={() => setSharing(true)}>
+              Share
+            </button>
+          )}
+        </div>
       </header>
 
       <main className="board-stage">
@@ -389,6 +452,7 @@ function BoardView({
             userId={me.user.id}
             onReady={setCanvas}
             onCluster={me.canEdit ? clusterWithAi : undefined}
+            onTemplates={me.canEdit ? () => setTemplates(true) : undefined}
           />
         )}
         {session && comments && canvas && (
@@ -402,8 +466,17 @@ function BoardView({
             me={me.user}
             canComment={me.canComment}
             canModerate={me.canManage}
+            canEdit={me.canEdit}
             focusThreadId={focusThreadId}
             onShowThread={showThread}
+            onFixApplied={(batchId, label) => {
+              // Applied from here: it is this person's latest action, so Ctrl+Z undoes it (section 6).
+              session.history.addAiBatch(batchId);
+              setNotice(`Added “${label}”. Undo it with Undo fix, Ctrl+Z or the AI panel.`);
+            }}
+            onUndoFix={(batchId) => {
+              if (!session.history.undoAi(batchId)) setNotice('That fix was already undone.');
+            }}
             onClose={() => setPanel(null)}
           />
         )}
@@ -418,6 +491,30 @@ function BoardView({
             onShow={showAiResult}
             onShowObject={showObject}
             onUndo={undoAiChange}
+            onShowFindings={() => setPanel('comments')}
+            onAddIdeas={(job, ideas) => {
+              if (!canvas) return;
+              // The person's own edit, as one step: Ctrl+Z removes all the stickies at once.
+              const ids = asOneUndoStep(session.undo, () =>
+                addIdeaStickies(session.doc, ideas, canvas.view.visibleWorld(), {
+                  origin: session.localOrigin,
+                  createdBy: me.user.id,
+                }),
+              );
+              aiJobs.markIdeasAdded(job.id, ids.length);
+              const added = ids.flatMap((id) => getObject(session.doc, id) ?? []);
+              const bounds = unionBounds(
+                added.map((o) => ({ minX: o.x, minY: o.y, maxX: o.x + o.w, maxY: o.y + o.h })),
+              );
+              if (bounds) canvas.view.showBounds(bounds, coveredByAiPanel());
+              setNotice(`Added ${ids.length} ${ids.length === 1 ? 'sticky' : 'stickies'}. Ctrl+Z removes them.`);
+            }}
+            onResolveFindings={(job) => {
+              comments
+                ?.resolveAll(job.id)
+                .then((n) => setNotice(`Resolved ${n} ${n === 1 ? 'finding' : 'findings'}.`))
+                .catch((caught: unknown) => setAiError(friendlyError(caught)));
+            }}
             onClose={() => setPanel(null)}
           />
         )}
@@ -431,6 +528,7 @@ function BoardView({
               onShow={showAiResult}
               onUndo={undoAiChange}
               onOpenPanel={() => setPanel('ai')}
+              onShowFindings={() => setPanel('comments')}
             />
           )}
           {notice && <AiNotice text={notice} onDone={clearNotice} />}
@@ -439,6 +537,10 @@ function BoardView({
 
       <ul ref={listRef} className="visually-hidden" aria-label="Objects on this board" data-testid="board-objects" />
       {sharing && <SharePanel boardId={boardId} onClose={() => setSharing(false)} />}
+      {templates && <TemplatesDialog onApply={addTemplate} onClose={() => setTemplates(false)} />}
+      {exporting && session && canvas && (
+        <ExportDialog session={session} canvas={canvas} boardName={name} onClose={() => setExporting(false)} />
+      )}
       {history && (
         <HistoryPanel boardId={boardId} token={apiToken} canEdit={me.canEdit} onClose={() => setHistory(false)} />
       )}

@@ -225,6 +225,8 @@ export const aiJobs = pgTable(
     provider: text('provider'),
     error: text('error'),
     outcome: text('outcome'),
+    /** What a job returns to its requester instead of a board edit (voice: the transcript and the ideas). */
+    result: jsonb('result'),
     attempts: integer('attempts').notNull().default(0),
     leaseOwner: text('lease_owner'),
     leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
@@ -256,6 +258,8 @@ export const commentThreads = pgTable(
     resolvedAt: timestamp('resolved_at', { withTimezone: true }),
     resolvedBy: text('resolved_by').references(() => users.id, { onDelete: 'set null' }),
     resolvedByName: text('resolved_by_name'),
+    /** Set on threads the AI posted (a design critique finding): severity, fix, targets, the component to add. */
+    ai: jsonb('ai'),
     createdAt: createdAt(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -312,3 +316,16 @@ export const notifications = pgTable(
   },
   (table) => [index('notifications_user_id_idx').on(table.userId, table.createdAt)],
 );
+
+/**
+ * A voice recording waiting to be transcribed (Bonus 2). Kept only while its job may still need it: deleted when the
+ * job is done or cancelled, and with its job (or board).
+ */
+export const aiJobAudio = pgTable('ai_job_audio', {
+  jobId: text('job_id')
+    .primaryKey()
+    .references(() => aiJobs.id, { onDelete: 'cascade' }),
+  contentType: text('content_type').notNull(),
+  data: bytea('data').notNull(),
+  createdAt: createdAt(),
+});

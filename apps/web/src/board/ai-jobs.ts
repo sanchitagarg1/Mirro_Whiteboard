@@ -9,7 +9,7 @@ import {
   getAiBatch,
   observeAiBatches,
 } from '@mirro/shared';
-import { cancelAiJob, listAiJobs, retryAiJob, startAiJob } from '../lib/ai';
+import { cancelAiJob, listAiJobs, retryAiJob, startAiJob, uploadVoice } from '../lib/ai';
 import { friendlyError } from '../lib/errors';
 import type { BoardSession } from './board-session';
 
@@ -38,6 +38,8 @@ export class AiJobs {
   private readonly finishedListeners = new Set<(job: AiJobInfo) => void>();
   /** Jobs started from this tab: when one finishes, this tab shows its result. */
   private readonly startedHere = new Set<string>();
+  /** Voice jobs whose ideas were added here, and how many (the preview then says so). */
+  private readonly ideasAdded = new Map<string, number>();
   private readonly unsubscribe: Array<() => void> = [];
   private wasLive = false;
   private destroyed = false;
@@ -52,11 +54,12 @@ export class AiJobs {
     this.unsubscribe.push(
       session.subscribe(() => {
         const live = session.getSnapshot().state === 'live';
-        if (live && !this.wasLive) void this.refresh(); // first connection, and every reconnect
+        // First connection, and every reconnect. Not before: the board itself loads first (the server reads the
+        // list from the same database, and the first complete draw should not wait behind it).
+        if (live && !this.wasLive) void this.refresh();
         this.wasLive = live;
       }),
     );
-    void this.refresh();
   }
 
   getSnapshot = (): AiJobsSnapshot => this.snapshot;
@@ -93,6 +96,23 @@ export class AiJobs {
     this.startedHere.add(job.id);
     this.upsert(job, true);
     return job;
+  }
+
+  /** Voice to stickies: uploads the recording; this tab then previews the ideas. */
+  async startVoice(audio: Blob): Promise<AiJobInfo> {
+    const { job } = await uploadVoice(this.session.boardId, this.token, audio);
+    this.startedHere.add(job.id);
+    this.upsert(job, true);
+    return job;
+  }
+
+  addedIdeas(jobId: string): number | undefined {
+    return this.ideasAdded.get(jobId);
+  }
+
+  markIdeasAdded(jobId: string, count: number): void {
+    this.ideasAdded.set(jobId, count);
+    this.update({});
   }
 
   async cancel(jobId: string): Promise<void> {

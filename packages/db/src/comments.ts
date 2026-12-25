@@ -1,5 +1,12 @@
-import { type CommentInfo, type NotificationInfo, newId, type PersonInfo, type ThreadInfo } from '@mirro/shared';
-import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
+import {
+  type CommentInfo,
+  type CritiqueFinding,
+  type NotificationInfo,
+  newId,
+  type PersonInfo,
+  type ThreadInfo,
+} from '@mirro/shared';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { boardRoleOf } from './access';
 import type { Db } from './client';
 import { boardMembers, boards, comments, commentThreads, notifications, users, workspaceMembers } from './schema';
@@ -35,6 +42,7 @@ function toThread(row: ThreadRow, list: CommentRow[]): ThreadInfo {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     comments: list.map(toComment),
+    ai: (row.ai as CritiqueFinding | null) ?? null,
   };
 }
 
@@ -90,6 +98,8 @@ export async function createThread(
     author: Author;
     body: string;
     mentions: string[];
+    /** A design critique finding, for threads the AI posts. */
+    ai?: CritiqueFinding;
   },
 ): Promise<{ thread: ThreadInfo; commentId: string }> {
   const threadId = newId();
@@ -102,6 +112,7 @@ export async function createThread(
       x: input.x,
       y: input.y,
       createdBy: input.author.id,
+      ai: input.ai ?? null,
     });
     await tx.insert(comments).values({
       id: commentId,
@@ -304,4 +315,50 @@ export async function markNotificationsRead(db: Db, userId: string, ids?: string
     )
     .returning({ id: notifications.id });
   return changed.length;
+}
+
+/** The threads one AI critique posted (batch id = job id: a second apply finds them and posts nothing). */
+export async function threadsOfJob(db: Db, boardId: string, jobId: string): Promise<string[]> {
+  const rows = await db
+    .select({ id: commentThreads.id })
+    .from(commentThreads)
+    .where(and(eq(commentThreads.boardId, boardId), sql`${commentThreads.ai}->>'jobId' = ${jobId}`));
+  return rows.map((row) => row.id);
+}
+
+/** "Resolve all": every open thread on the board, or only one critique's. Returns the threads changed. */
+export async function resolveOpenThreads(db: Db, boardId: string, by: Author, jobId?: string): Promise<ThreadInfo[]> {
+  const now = new Date();
+  const changed = await db
+    .update(commentThreads)
+    .set({ resolvedAt: now, resolvedBy: by.id, resolvedByName: by.name, updatedAt: now })
+    .where(
+      and(
+        eq(commentThreads.boardId, boardId),
+        isNull(commentThreads.resolvedAt),
+        ...(jobId ? [sql`${commentThreads.ai}->>'jobId' = ${jobId}`] : []),
+      ),
+    )
+    .returning({ id: commentThreads.id });
+  const threads: ThreadInfo[] = [];
+  for (const { id } of changed) {
+    const thread = await getThread(db, boardId, id);
+    if (thread) threads.push(thread);
+  }
+  return threads;
+}
+
+/** Records that a finding's fix was applied (its AI batch id), so the thread offers Undo instead of Apply. */
+export async function setFindingFix(
+  db: Db,
+  boardId: string,
+  threadId: string,
+  fixBatchId: string | null,
+): Promise<void> {
+  const thread = await getThread(db, boardId, threadId);
+  if (!thread?.ai) return;
+  await db
+    .update(commentThreads)
+    .set({ ai: { ...thread.ai, fixBatchId }, updatedAt: new Date() })
+    .where(eq(commentThreads.id, threadId));
 }

@@ -2,3 +2,4 @@
 export { demoProvider } from './demo';
 export { type AiProvider, type FetchFn, ProviderError, providerChain } from './provider';
 export { type AiSettings, createAiProvider } from './providers';
+export { demoTranscriber } from './transcribe';

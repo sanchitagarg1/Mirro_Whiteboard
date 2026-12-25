@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import { createLogger, createShutdown, loadDotEnv } from '@mirro/runtime';
+import { sleep } from './ai/provider';
 import { createAiProvider } from './ai/providers';
+import { createTranscriber } from './ai/transcribe';
 import { loadWorkerConfig, WorkerConfigError } from './config';
 import { createHeartbeat } from './heartbeat';
 import { createInternalClient } from './internal-client';
@@ -47,6 +49,7 @@ const runner = createJobRunner({
   workerId: `${os.hostname()}-${process.pid}-${randomBytes(3).toString('hex')}`,
   logger,
   pollMs: config.ai.pollMs,
+  transcriber: createTranscriber(config.ai, { sleep }),
 });
 
 const shutdown = createShutdown({

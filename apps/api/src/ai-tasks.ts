@@ -1,4 +1,6 @@
+import { createThread, type Database, threadsOfJob } from '@mirro/db';
 import {
+  AI_AUTHOR_NAME,
   type AiJobKind,
   type AiProviderName,
   aliasFor,
@@ -6,17 +8,25 @@ import {
   applyDiagramResult,
   applySummaryResult,
   type ClusterInput,
+  COMMENT_THREAD_MESSAGE,
+  type CommentMessage,
   type CreateAiJob,
+  type CritiqueInput,
   clusterOutputSchema,
+  critiqueOutputSchema,
   type DiagramInput,
   diagramOutputSchema,
+  findingBody,
   getObject,
   getObjects,
+  nodeAliasFor,
+  normalizeCritique,
   normalizeSummary,
   normalizeThemes,
   objectAliasFor,
   type SummaryInput,
   summaryOutputSchema,
+  voiceResultSchema,
 } from '@mirro/shared';
 import type { SyncServer } from '@mirro/sync';
 import { layoutDiagram } from './diagram-layout';
@@ -48,6 +58,24 @@ export function prepareAiInput(request: CreateAiJob, doc: Doc): { input: unknown
     }
     case 'diagram':
       return { input: request.input satisfies DiagramInput };
+    case 'critique': {
+      const all = getObjects(doc);
+      const wanted = request.input.objectIds ? new Set(request.input.objectIds) : null;
+      for (let grew = wanted !== null; grew && wanted; ) {
+        const before = wanted.size;
+        for (const object of all) if (object.parentId && wanted.has(object.parentId)) wanted.add(object.id);
+        grew = wanted.size > before;
+      }
+      const shapes = all
+        .filter((o) => o.type !== 'frame' && o.type !== 'connector' && o.text.trim() !== '')
+        .filter((o) => !wanted || wanted.has(o.id))
+        .sort((a, b) => a.y - b.y || a.x - b.x)
+        .slice(0, MAX_SUMMARY_OBJECTS);
+      if (shapes.length < 2) return { error: 'select a diagram (at least two labelled shapes) to review' };
+      return {
+        input: { objectIds: shapes.map((o) => o.id), viewport: request.input.viewport } satisfies CritiqueInput,
+      };
+    }
     case 'summary': {
       // What people wrote: notes, text and shapes. Frame titles go along as context of the notes inside them
       // (`aiContext`), and connector labels are not notes. A selected frame stands for everything inside it.
@@ -84,6 +112,34 @@ export function aiContext(kind: AiJobKind, input: unknown, doc: Doc): unknown | 
     }
     case 'diagram':
       return { prompt: (input as DiagramInput).prompt };
+    case 'critique': {
+      const ids = (input as CritiqueInput).objectIds;
+      const aliasOf = new Map(ids.map((id, index) => [id, nodeAliasFor(index)]));
+      const nodes = ids.flatMap((id, index) => {
+        const object = getObject(doc, id);
+        if (!object) return [];
+        const frame = object.parentId ? getObject(doc, object.parentId) : undefined;
+        const role = object.type === 'sticky' || object.type === 'text' ? 'note' : object.type;
+        return [
+          {
+            alias: nodeAliasFor(index),
+            shape: role,
+            label: object.text.slice(0, MAX_TEXT),
+            ...(frame?.text ? { group: frame.text.slice(0, 80) } : {}),
+          },
+        ];
+      });
+      const edges = getObjects(doc)
+        .filter((o) => o.type === 'connector' && o.from && o.to && aliasOf.has(o.from) && aliasOf.has(o.to))
+        .map((o) => ({
+          from: aliasOf.get(o.from as string),
+          to: aliasOf.get(o.to as string),
+          label: o.text.slice(0, 80),
+        }));
+      return nodes.length >= 2 ? { nodes, edges } : null;
+    }
+    case 'voice':
+      return {}; // the recording itself is added by the claim route (it is stored apart from the board)
     case 'summary': {
       const objects = (input as SummaryInput).objectIds.flatMap((id, index) => {
         const object = getObject(doc, id);
@@ -108,6 +164,8 @@ export const VERSION_NAMES: Record<AiJobKind, string> = {
   cluster: 'Before AI cluster',
   diagram: 'Before AI diagram',
   summary: 'Before AI summary',
+  critique: 'Before AI critique',
+  voice: 'Before voice notes',
 };
 
 export interface ApplyRequest {
@@ -130,8 +188,9 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
  */
 export async function applyAiResult(
   sync: SyncServer,
+  database: Database,
   request: ApplyRequest,
-): Promise<{ outcome: string } | { error: string }> {
+): Promise<{ outcome: string; result?: unknown } | { error: string }> {
   const { jobId, boardId, requestedBy, requestedByName, provider } = request;
   const origin = { origin: { source: 'ai', batchId: jobId } };
   const common = { batchId: jobId, requestedBy, requestedByName, provider };
@@ -162,6 +221,54 @@ export async function applyAiResult(
         outcome: `${plural(result.nodes, 'box', 'boxes')}, ${plural(result.edges, 'connection', 'connections')}${groups}`,
       };
     }
+    case 'voice': {
+      // Nothing is applied: the ideas go back to the person who recorded them, to preview and add themselves.
+      const output = voiceResultSchema.safeParse(request.output);
+      if (!output.success) return { error: 'the AI returned something unusable' };
+      const ideas = output.data.ideas.length;
+      return {
+        outcome: ideas ? `${plural(ideas, 'idea', 'ideas')} to review` : 'no ideas heard',
+        result: output.data,
+      };
+    }
+    case 'critique': {
+      const output = critiqueOutputSchema.safeParse(request.output);
+      if (!output.success) return { error: 'the AI returned something unusable' };
+      if ((await threadsOfJob(database.db, boardId, jobId)).length > 0) return { outcome: 'already applied' };
+      const input = request.input as CritiqueInput;
+      const posts = await sync.withBoard(boardId, {}, (doc) => {
+        const live = input.objectIds.map((id) => (getObject(doc, id) ? id : null));
+        const nameOf = (id: string) => getObject(doc, id)?.text.trim() || 'a shape';
+        return normalizeCritique(output.data, live, jobId, provider).map((finding) => {
+          const anchor = getObject(doc, finding.targets[0] as string);
+          return {
+            finding,
+            body: findingBody(finding, nameOf),
+            objectId: anchor?.id ?? null,
+            x: anchor ? anchor.x + anchor.w : 0,
+            y: anchor ? anchor.y : 0,
+          };
+        });
+      });
+      for (const post of posts) {
+        const { thread } = await createThread(database.db, {
+          boardId,
+          objectId: post.objectId,
+          x: post.x,
+          y: post.y,
+          author: { id: null, name: AI_AUTHOR_NAME },
+          body: post.body.slice(0, 4000),
+          mentions: [],
+          ai: post.finding,
+        });
+        sync.broadcast(boardId, { type: COMMENT_THREAD_MESSAGE, thread } satisfies CommentMessage);
+      }
+      return {
+        outcome: posts.length
+          ? `${plural(posts.length, 'finding', 'findings')} posted as comments`
+          : 'no problems found',
+      };
+    }
     case 'summary': {
       const output = summaryOutputSchema.safeParse(request.output);
       if (!output.success) return { error: 'the AI returned something unusable' };
@@ -187,4 +294,6 @@ export const AI_OUTPUT_SCHEMAS = {
   cluster: clusterOutputSchema,
   diagram: diagramOutputSchema,
   summary: summaryOutputSchema,
+  critique: critiqueOutputSchema,
+  voice: voiceResultSchema,
 } as const satisfies Record<AiJobKind, unknown>;

@@ -29,6 +29,7 @@ export {
   textEdit,
   updateObject,
 } from './operations';
+export { applyTemplate, TEMPLATE_IDS, TEMPLATES, type TemplateId, type TemplateInfo } from './templates';
 export * from './text-cursor';
 export * from './text-layout';
 export * from './types';

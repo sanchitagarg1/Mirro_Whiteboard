@@ -2,6 +2,7 @@ import type { Logger } from '@mirro/runtime';
 import type { AiJobKind } from '@mirro/shared';
 import { type AiProvider, AiUnavailableError, sleep as realSleep, type SleepFn } from './ai/provider';
 import { type JobContext, runAiTask } from './ai/tasks';
+import type { Transcriber } from './ai/transcribe';
 import type { InternalClient, InternalResponse } from './internal-client';
 
 interface ClaimedJob {
@@ -28,6 +29,8 @@ export interface JobRunnerOptions {
   heartbeatMs?: number;
   batchSize?: number;
   sleep?: SleepFn;
+  /** Speech to text for voice jobs; null when no provider can transcribe (an honest failure, never the demo). */
+  transcriber?: Transcriber | null;
 }
 
 /**
@@ -45,6 +48,7 @@ export function createJobRunner({
   heartbeatMs = 10_000,
   batchSize,
   sleep = realSleep,
+  transcriber = null,
 }: JobRunnerOptions) {
   let stopped = false;
   let running: Promise<void> | undefined;
@@ -93,6 +97,7 @@ export function createJobRunner({
       const { output, provider: used } = await runAiTask(job.kind, context, provider, {
         signal: controller.signal,
         batchSize,
+        transcriber,
       });
       clearInterval(timer);
       await beating; // a late heartbeat must never overtake the result

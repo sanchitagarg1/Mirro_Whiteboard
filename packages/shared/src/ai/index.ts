@@ -3,6 +3,22 @@
 export { type AiBatch, type AiBatchChange, getAiBatch, listAiBatches, observeAiBatches } from './batches';
 export { applyClusterResult, type ClusterResult, type ClusterTheme, normalizeThemes } from './cluster';
 export {
+  AI_AUTHOR_NAME,
+  applyCritiqueFix,
+  CATEGORY_LABELS,
+  CRITIQUE_CATEGORIES,
+  CRITIQUE_SEVERITIES,
+  type CritiqueCategory,
+  type CritiqueFinding,
+  type CritiqueFixResult,
+  type CritiqueOutput,
+  type CritiqueSeverity,
+  critiqueOutputSchema,
+  findingBody,
+  nodeAliasFor,
+  normalizeCritique,
+} from './critique';
+export {
   applyDiagramResult,
   DIAGRAM_NODE_KINDS,
   type DiagramLayout,
@@ -29,3 +45,11 @@ export {
   UNASSIGNED,
 } from './summary';
 export { type AiUndoContext, type AiUndoReport, describeKept, redoAiBatch, undoAiBatch } from './undo';
+export {
+  addIdeaStickies,
+  VOICE_LIMITS,
+  type VoiceInput,
+  type VoiceResult,
+  voiceIdeasSchema,
+  voiceResultSchema,
+} from './voice';

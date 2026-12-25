@@ -12,6 +12,7 @@ describe('worker config: AI settings', () => {
       groqApiKey: undefined,
       geminiModel: 'gemini-3.8-flash',
       groqModel: 'openai/gpt-oss-120b',
+      groqTranscribeModel: 'whisper-large-v3-turbo',
       timeoutMs: 45_000,
       pollMs: 1_000,
     });

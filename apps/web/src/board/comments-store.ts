@@ -9,6 +9,7 @@ import {
   type ThreadInfo,
 } from '@mirro/shared';
 import {
+  applyFindingFix,
   createThread,
   deleteComment,
   listNotifications,
@@ -16,6 +17,7 @@ import {
   listThreads,
   markNotificationsRead,
   replyToThread,
+  resolveAllThreads,
   resolveThread,
 } from '../lib/comments';
 import type { BoardSession } from './board-session';
@@ -52,11 +54,12 @@ export class CommentsStore {
     this.cleanups.push(
       session.subscribe(() => {
         const live = session.getSnapshot().state === 'live';
+        // First connection, and every reconnect. Not before: the board loads first (threads, people and
+        // notifications are not needed for the first draw, and the server reads them from the same database).
         if (live && !this.wasLive) void this.refresh();
         this.wasLive = live;
       }),
     );
-    void this.refresh();
   }
 
   getSnapshot = (): CommentsSnapshot => this.snapshot;
@@ -103,6 +106,20 @@ export class CommentsStore {
 
   async resolve(threadId: string, resolved: boolean) {
     this.upsert((await resolveThread(this.session.boardId, this.token, threadId, resolved)).thread);
+  }
+
+  /** Resolves every open thread, or one critique's findings; the changes arrive over the socket too. */
+  async resolveAll(jobId?: string): Promise<number> {
+    const { resolved } = await resolveAllThreads(this.session.boardId, this.token, jobId);
+    await this.refresh();
+    return resolved;
+  }
+
+  /** Applies an AI finding's fix; returns the AI batch id (to undo it, or to put it in this person's history). */
+  async applyFix(threadId: string): Promise<string> {
+    const { batchId, thread } = await applyFindingFix(this.session.boardId, this.token, threadId);
+    this.upsert(thread);
+    return batchId;
   }
 
   async remove(threadId: string, commentId: string) {

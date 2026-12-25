@@ -38,3 +38,18 @@ export const markNotificationsRead = (boardId: string, token: string | null, ids
     token,
     body: ids ? { ids } : {},
   });
+
+/** "Resolve all": every open thread, or one AI critique's findings. */
+export const resolveAllThreads = (boardId: string, token: string | null, jobId?: string) =>
+  api<{ resolved: number }>(at(boardId, '/comments/resolve-all'), {
+    method: 'POST',
+    token,
+    body: jobId ? { jobId } : {},
+  });
+
+/** "Apply fix" on an AI finding: the server adds the component as an undoable AI batch. */
+export const applyFindingFix = (boardId: string, token: string | null, threadId: string) =>
+  api<{ batchId: string; thread: ThreadInfo }>(at(boardId, `/comments/${threadId}/apply-fix`), {
+    method: 'POST',
+    token,
+  });

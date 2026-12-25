@@ -23,6 +23,8 @@ const envSchema = z.object({
   /** Free-tier models as of December 2026 (see docs/BUILD_LOG.md step 25 for the sources). */
   GEMINI_MODEL: z.string().trim().min(1).default('gemini-3.8-flash'),
   GROQ_MODEL: z.string().trim().min(1).default('openai/gpt-oss-120b'),
+  /** Speech to text for voice notes (Bonus 2): Groq's recommended Whisper model. */
+  GROQ_TRANSCRIBE_MODEL: z.string().trim().min(1).default('whisper-large-v3-turbo'),
   /** Per model call. A provider slower than this is given up on and the fallback is tried. */
   AI_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(300_000).default(45_000),
   /** How often an idle worker asks for a job. */
@@ -35,7 +37,7 @@ export interface WorkerConfig {
   serverUrl: string;
   internalSecret: string;
   heartbeatMs: number;
-  ai: AiSettings & { pollMs: number };
+  ai: AiSettings & { pollMs: number; groqTranscribeModel: string };
 }
 
 export class WorkerConfigError extends Error {
@@ -65,6 +67,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
       groqApiKey: e.GROQ_API_KEY,
       geminiModel: e.GEMINI_MODEL,
       groqModel: e.GROQ_MODEL,
+      groqTranscribeModel: e.GROQ_TRANSCRIBE_MODEL,
       timeoutMs: e.AI_TIMEOUT_MS,
       pollMs: e.AI_POLL_MS,
     },

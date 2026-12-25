@@ -108,3 +108,53 @@ Reply with only a JSON object of this shape:
     task: { kind: 'summary', objects: [...objects] },
   };
 }
+
+export interface GraphNodeForModel {
+  alias: string;
+  shape: string;
+  label: string;
+  group?: string;
+}
+export interface GraphEdgeForModel {
+  from?: string;
+  to?: string;
+  label: string;
+}
+
+/** Bonus 1: a diagram in, as a graph; findings out, each about shapes named by their aliases. */
+export function critiquePrompt(nodes: readonly GraphNodeForModel[], edges: readonly GraphEdgeForModel[]): Prompt {
+  return {
+    system: `You are Mirro, a senior engineer reviewing a system design drawn on a whiteboard.
+Review the graph for single points of failure, scaling, data consistency, security, caching, observability and cost.
+Rules:
+- Report only real problems in this design, most important first, at most 8. No problems: an empty list.
+- category: single-point-of-failure, scaling, consistency, security, caching, observability or cost.
+- severity: high, medium or low. title: one short line. reasoning: why it matters here, two sentences at most.
+  fix: what to change, one or two sentences.
+- targets: the aliases of the shapes the finding is about (at least one). Use only aliases from the data.
+- addComponent: when the fix is to add one component (for example a load balancer, a cache, a queue, a replica,
+  monitoring), give its label (at most 4 words), kind (service, database, queue, client, external or note), the
+  aliases it should connect to, and a short connection label or ""; otherwise null.
+${SAFETY}
+Reply with only a JSON object of this shape:
+{"findings":[{"category":"single-point-of-failure","severity":"high","title":"...","reasoning":"...","fix":"...","targets":["n2"],"addComponent":{"label":"Load balancer","kind":"service","connectTo":["n2"],"edgeLabel":"routes"}}]}`,
+    user: `Review this design. Lines with an alias are shapes (their kind, label and group); lines with from and to are connections between them.\n${boardData([...nodes, ...edges])}`,
+    task: { kind: 'critique', nodes: [...nodes], edges: [...edges] },
+  };
+}
+
+/** Bonus 2: a spoken brainstorm in, separate ideas out (one sticky each). */
+export function voiceIdeasPrompt(transcript: string): Prompt {
+  return {
+    system: `You are Mirro, a facilitator. Someone spoke their ideas aloud; the transcript is below.
+Rules:
+- Split it into separate ideas, one per sticky note, in the order spoken. At most 20.
+- Each idea is short and self-contained (at most 15 words), in the speaker's language. Drop filler words and
+  repetitions. Do not add ideas that were not said.
+${SAFETY}
+Reply with only a JSON object of this shape:
+{"ideas":["First idea","Second idea"]}`,
+    user: `Split this transcript into ideas.\n${boardData([{ transcript }])}`,
+    task: { kind: 'voice-ideas', transcript },
+  };
+}

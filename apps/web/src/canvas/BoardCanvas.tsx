@@ -35,6 +35,7 @@ export function BoardCanvas({
   userId,
   onReady,
   onCluster,
+  onTemplates,
 }: {
   session: BoardSession;
   canEdit: boolean;
@@ -43,6 +44,8 @@ export function BoardCanvas({
   onReady?: (handle: CanvasHandle | null) => void;
   /** Asks the AI to cluster these stickies (the toolbar's button for a selection of stickies). */
   onCluster?: (stickyIds: string[]) => void;
+  /** Opens the templates (offered on an empty board to people who can edit). */
+  onTemplates?: () => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
@@ -90,7 +93,7 @@ export function BoardCanvas({
       {mounted && (
         <>
           <Toolbar editor={mounted.editor} ui={mounted.ui} session={session} canEdit={canEdit} onCluster={onCluster} />
-          <EmptyState view={mounted.view} canEdit={canEdit} />
+          <EmptyState view={mounted.view} canEdit={canEdit} onTemplates={onTemplates} />
           {minimap && <MinimapPanel view={mounted.view} />}
           <ZoomControls view={mounted.view} minimap={minimap} onToggleMinimap={toggleMinimap} />
         </>
@@ -170,7 +173,7 @@ function ZoomControls({
 
 const coarsePointer = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
 
-function EmptyState({ view, canEdit }: { view: CanvasView; canEdit: boolean }) {
+function EmptyState({ view, canEdit, onTemplates }: { view: CanvasView; canEdit: boolean; onTemplates?: () => void }) {
   const count = useSyncExternalStore(view.subscribeObjectCount, view.getObjectCount);
   if (count > 0) return null;
   const touch = coarsePointer();
@@ -186,6 +189,11 @@ function EmptyState({ view, canEdit }: { view: CanvasView; canEdit: boolean }) {
     <div className="canvas-empty" aria-live="polite">
       <h2>This board is empty</h2>
       <p className="muted">{hint}</p>
+      {canEdit && onTemplates && (
+        <button type="button" className="button empty-templates" onClick={onTemplates} data-testid="empty-templates">
+          Start from a template
+        </button>
+      )}
     </div>
   );
 }
