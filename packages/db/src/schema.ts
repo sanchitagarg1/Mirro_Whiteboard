@@ -1,4 +1,4 @@
-import { ROLES, WORKSPACE_ACCESS, WORKSPACE_ROLES } from '@mirro/shared';
+import { ROLES, SHARE_LINK_ROLES, WORKSPACE_ACCESS, WORKSPACE_ROLES } from '@mirro/shared';
 import {
   bigint,
   boolean,
@@ -81,12 +81,39 @@ export const boardMembers = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     role: text('role', { enum: ROLES }).notNull(),
+    /**
+     * Set when the person joined through a share link: their role is then the link's current role, and only while
+     * the link is neither revoked nor expired. Adding them directly clears it.
+     */
+    shareLinkId: text('share_link_id').references(() => shareLinks.id, { onDelete: 'cascade' }),
     createdAt: createdAt(),
   },
   (table) => [
     primaryKey({ columns: [table.boardId, table.userId] }),
     index('board_members_user_id_idx').on(table.userId),
+    index('board_members_share_link_id_idx').on(table.shareLinkId),
   ],
+);
+
+/**
+ * Share links (section 5): a random token of which only the SHA-256 hash is stored, a role (never owner) and an
+ * optional expiry. Revoking keeps the row (so joined people see a clear "no longer works") and ends their access.
+ */
+export const shareLinks = pgTable(
+  'share_links',
+  {
+    id: text('id').primaryKey(),
+    boardId: text('board_id')
+      .notNull()
+      .references(() => boards.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    role: text('role', { enum: SHARE_LINK_ROLES }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (table) => [index('share_links_board_id_idx').on(table.boardId)],
 );
 
 /** Members of a workspace. A workspace always keeps at least one owner. */
@@ -109,15 +136,15 @@ export const workspaceMembers = pgTable(
 );
 
 /**
- * Bearer tokens. Only a SHA-256 hash is stored: the database never holds a usable token. An eval token is scoped to
- * one board (`boardId`) and works for the REST API, the WebSocket and the browser URL (section 1). Share links get
- * their own table in P3 (they grant a role, not a user).
+ * Bearer tokens. Only a SHA-256 hash is stored: the database never holds a usable token. Eval tokens (section 1) and
+ * guest tokens (someone who joined a share link by name) are scoped to one board (`boardId`); account sessions are
+ * not. Share links have their own table: they grant a role, not an identity.
  */
 export const accessTokens = pgTable(
   'access_tokens',
   {
     tokenHash: text('token_hash').primaryKey(),
-    kind: text('kind', { enum: ['eval', 'session'] }).notNull(),
+    kind: text('kind', { enum: ['eval', 'session', 'guest'] }).notNull(),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),

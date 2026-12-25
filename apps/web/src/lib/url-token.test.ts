@@ -26,6 +26,7 @@ describe('takeTokenFromUrl', () => {
 
   it.each([
     ['a session token', 'mss_abcdefghijklmnopqrstuvwxyz0123456789'],
+    ['a guest token (it belongs to the tab that joined, never to a link)', 'mgu_abcdefghijklmnopqrstuvwxyz0123456789'],
     ['an unprefixed value', 'abcdefghijklmnop'],
     ['characters a token never has', 'mev_<script>alert(1)</script>'],
     ['an empty value', ''],

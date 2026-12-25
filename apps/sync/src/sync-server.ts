@@ -30,6 +30,8 @@ export interface SyncContext {
   boardId: string;
   /** The token (or session cookie) the connection signed in with, kept in memory only, to re-check access later. */
   credential?: string;
+  /** When this access ends by itself (an expiring share link), checked by a periodic sweep. */
+  expiresAt?: Date | null;
 }
 
 /** Same shape as the server's WebSocketRoute, declared here so this package does not depend on apps/server. */
@@ -44,6 +46,8 @@ export interface SyncServerOptions {
   logger: Logger;
   /** Group-commit window for document updates (section 1: about 25 to 50 ms). */
   flushDelayMs?: number;
+  /** How often live connections whose access expires are re-checked (default 30 s). */
+  expirySweepMs?: number;
 }
 
 /** Origin of updates replayed from the database while a board loads. They are already stored. */
@@ -77,7 +81,7 @@ export type SyncServer = ReturnType<typeof createSyncServer>;
  * - Storage: a board loads as snapshot + updates. Every later update, from any source (sockets, the REST API, the
  *   AI worker), goes through the update log: batched, stored, then acknowledged.
  */
-export function createSyncServer({ database, logger, flushDelayMs }: SyncServerOptions) {
+export function createSyncServer({ database, logger, flushDelayMs, expirySweepMs = 30_000 }: SyncServerOptions) {
   const log = logger.child({ module: 'sync' });
   const updateLog = createUpdateLog({
     append: (boardId, update) => appendBoardUpdate(database.db, boardId, update),
@@ -86,6 +90,22 @@ export function createSyncServer({ database, logger, flushDelayMs }: SyncServerO
   });
   /** Per board: which socket introduced each Yjs client id in awareness. */
   const awarenessOwners = new Map<string, Map<number, string>>();
+
+  /** Boards with a live connection whose access has expired (an expiring share link) are re-checked. */
+  function sweepExpired(now = new Date()): void {
+    const due = new Set<string>();
+    for (const [boardId, document] of hocuspocus.documents) {
+      for (const connection of document.getConnections()) {
+        const expiresAt = (connection.context as SyncContext | undefined)?.expiresAt;
+        if (expiresAt && expiresAt <= now) due.add(boardId);
+      }
+    }
+    if (due.size > 0) {
+      api.revalidate(due).catch((error: unknown) => log.warn({ err: error }, 'expiry sweep failed'));
+    }
+  }
+  const expirySweep = setInterval(() => sweepExpired(), expirySweepMs);
+  expirySweep.unref();
 
   const hocuspocus = new Hocuspocus<SyncContext>({
     name: 'mirro',
@@ -110,6 +130,7 @@ export function createSyncServer({ database, logger, flushDelayMs }: SyncServerO
         role: access.role,
         boardId: access.boardId,
         credential,
+        expiresAt: access.expiresAt,
       };
       return context;
     },
@@ -210,7 +231,7 @@ export function createSyncServer({ database, logger, flushDelayMs }: SyncServerO
     },
   };
 
-  return {
+  const api = {
     route,
     hocuspocus,
     updateLog,
@@ -274,6 +295,7 @@ export function createSyncServer({ database, logger, flushDelayMs }: SyncServerO
             'access changed: connection updated',
           );
           context.role = role;
+          context.expiresAt = result.status === 'ok' ? result.access.expiresAt : null;
           connection.sendStateless(JSON.stringify({ type: ACCESS_CLOSE_REASONS.changed, role }));
         }
       }
@@ -290,6 +312,7 @@ export function createSyncServer({ database, logger, flushDelayMs }: SyncServerO
      * bounded. Anything written meanwhile is stored at the end.
      */
     async close({ timeoutMs = 5_000 }: { timeoutMs?: number } = {}): Promise<void> {
+      clearInterval(expirySweep);
       await updateLog.flushAll();
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timedOut = new Promise<'timeout'>((resolve) => {
@@ -301,6 +324,7 @@ export function createSyncServer({ database, logger, flushDelayMs }: SyncServerO
       await updateLog.flushAll();
     },
   };
+  return api;
 }
 
 function toBytes(data: RawData): Uint8Array {

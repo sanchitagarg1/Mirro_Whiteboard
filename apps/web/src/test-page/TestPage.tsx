@@ -1,8 +1,8 @@
 import { ROLES, type Role } from '@mirro/shared';
-import QRCode from 'qrcode';
 import { useEffect, useState } from 'react';
 import { api, type EvalSession } from '../lib/api';
 import { copyText } from '../lib/clipboard';
+import { useQrCode } from '../lib/qr';
 
 const ROLE_HELP: Record<Role, string> = {
   owner: 'Can do everything, including sharing and deleting the board.',
@@ -86,14 +86,8 @@ function boardLink(boardId: string, token: string): string {
 }
 
 function RoleCard({ role, url }: { role: Role; url: string }) {
-  const [qr, setQr] = useState<string | null>(null);
+  const qr = useQrCode(url);
   const [copied, setCopied] = useState<'yes' | 'failed' | null>(null);
-
-  useEffect(() => {
-    QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
-      .then((svg) => setQr(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`))
-      .catch(() => setQr(null));
-  }, [url]);
 
   async function copy() {
     setCopied((await copyText(url)) ? 'yes' : 'failed');

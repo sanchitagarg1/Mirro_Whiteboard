@@ -11,10 +11,11 @@ import {
   WORKSPACE_ACCESS_LABELS,
 } from '../lib/workspaces';
 import { Avatar } from './BoardPage';
+import { ShareLinks } from './ShareLinks';
 
 /**
  * Who can open this board (owners only): what everyone in the workspace may do, and people added directly by email.
- * Every change takes effect at once, also for people who have the board open. Share links join this panel next.
+ * Every change takes effect at once, also for people who have the board open. Share links are managed here too.
  */
 export function SharePanel({ boardId, onClose }: { boardId: string; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -137,6 +138,7 @@ export function SharePanel({ boardId, onClose }: { boardId: string; onClose: () 
               Add
             </button>
           </form>
+          <ShareLinks boardId={boardId} />
         </>
       )}
       {error && (

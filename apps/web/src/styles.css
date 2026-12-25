@@ -822,3 +822,43 @@ ul.here-now {
   align-items: center;
   justify-content: space-between;
 }
+
+/* Share links (step 18) */
+.dialog {
+  overflow: auto;
+}
+
+.fresh-link {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+  padding: 0.75rem;
+  border: 1px dashed var(--accent);
+  border-radius: 0.6rem;
+}
+
+.fresh-link p {
+  margin: 0;
+}
+
+.fresh-link-row {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.fresh-link-row input {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.4rem;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.fresh-link .qr {
+  border-radius: 0.4rem;
+  background: #ffffff;
+}

@@ -8,7 +8,7 @@ import { createHash, randomBytes } from 'node:crypto';
  * Only the SHA-256 hash is stored. A slow password hash is not needed: the token is random and long, so the hash
  * cannot be brute-forced, and a fast hash keeps every request cheap.
  */
-export const TOKEN_PREFIXES = { eval: 'mev_', share: 'msh_', session: 'mss_' } as const;
+export const TOKEN_PREFIXES = { eval: 'mev_', share: 'msh_', session: 'mss_', guest: 'mgu_' } as const;
 export type TokenKind = keyof typeof TOKEN_PREFIXES;
 
 export function newToken(kind: TokenKind): { token: string; hash: string } {

@@ -6,10 +6,11 @@ import {
   type WorkspaceAccess,
   type WorkspaceRole,
 } from '@mirro/shared';
-import { and, asc, count, eq } from 'drizzle-orm';
+import { and, asc, count, eq, isNull } from 'drizzle-orm';
+import { membershipColumns, membershipRole } from './access';
 import { normalizeEmail } from './accounts';
 import type { Db } from './client';
-import { boardMembers, boards, users, workspaceMembers, workspaces } from './schema';
+import { boardMembers, boards, shareLinks, users, workspaceMembers, workspaces } from './schema';
 
 /** Someone as other members see them. */
 export interface Person {
@@ -187,19 +188,21 @@ export async function listWorkspaceBoards(db: Db, workspaceId: string, userId: s
       workspaceId: boards.workspaceId,
       workspaceAccess: boards.workspaceAccess,
       createdAt: boards.createdAt,
-      memberRole: boardMembers.role,
+      ...membershipColumns,
     })
     .from(boards)
     .leftJoin(boardMembers, and(eq(boardMembers.boardId, boards.id), eq(boardMembers.userId, userId)))
+    .leftJoin(shareLinks, eq(shareLinks.id, boardMembers.shareLinkId))
     .where(eq(boards.workspaceId, workspaceId))
     .orderBy(asc(boards.createdAt));
-  return rows.flatMap(({ memberRole, workspaceAccess, ...board }) => {
-    const role = higherRole(memberRole, roleFromWorkspace(workspaceRole, workspaceAccess));
-    return role ? [{ ...board, role }] : [];
+  const now = new Date();
+  return rows.flatMap(({ id, name, workspaceId: inWorkspace, workspaceAccess, createdAt, ...membership }) => {
+    const role = higherRole(membershipRole(membership, now)?.role, roleFromWorkspace(workspaceRole, workspaceAccess));
+    return role ? [{ id, name, workspaceId: inWorkspace, createdAt, role }] : [];
   });
 }
 
-/** Boards someone was added to directly, outside their own workspaces ("Shared with you"). */
+/** Boards someone was added to directly or joined through a link, outside their own workspaces ("Shared with you"). */
 export async function listSharedBoards(db: Db, userId: string): Promise<BoardSummary[]> {
   const rows = await db
     .select({
@@ -207,18 +210,23 @@ export async function listSharedBoards(db: Db, userId: string): Promise<BoardSum
       name: boards.name,
       workspaceId: boards.workspaceId,
       createdAt: boards.createdAt,
-      role: boardMembers.role,
       workspaceRole: workspaceMembers.role,
+      ...membershipColumns,
     })
     .from(boardMembers)
     .innerJoin(boards, eq(boards.id, boardMembers.boardId))
+    .leftJoin(shareLinks, eq(shareLinks.id, boardMembers.shareLinkId))
     .leftJoin(
       workspaceMembers,
       and(eq(workspaceMembers.workspaceId, boards.workspaceId), eq(workspaceMembers.userId, userId)),
     )
     .where(and(eq(boardMembers.userId, userId), eq(boards.isEval, false)))
     .orderBy(asc(boards.createdAt));
-  return rows.filter((row) => row.workspaceRole === null).map(({ workspaceRole: _, ...board }) => board);
+  const now = new Date();
+  return rows.flatMap(({ id, name, workspaceId, createdAt, workspaceRole, ...membership }) => {
+    const role = workspaceRole === null ? membershipRole(membership, now)?.role : undefined;
+    return role ? [{ id, name, workspaceId, createdAt, role }] : [];
+  });
 }
 
 export async function getBoardInfo(db: Db, boardId: string): Promise<BoardInfo | null> {
@@ -252,22 +260,22 @@ export async function deleteBoard(db: Db, boardId: string): Promise<void> {
   await db.delete(boards).where(eq(boards.id, boardId));
 }
 
-/** People added to the board directly (workspace members get access through the workspace). */
+/** People added to the board directly (workspace members get access through the workspace, others by link). */
 export async function listBoardMembers(db: Db, boardId: string): Promise<Array<Person & { role: Role }>> {
   return db
     .select({ ...person, role: boardMembers.role })
     .from(boardMembers)
     .innerJoin(users, eq(users.id, boardMembers.userId))
-    .where(eq(boardMembers.boardId, boardId))
+    .where(and(eq(boardMembers.boardId, boardId), isNull(boardMembers.shareLinkId)))
     .orderBy(asc(boardMembers.createdAt));
 }
 
-/** Adds someone to a board, or changes their role there. */
+/** Adds someone to a board, or changes their role there. Someone who had joined by link becomes a direct member. */
 export async function setBoardMember(db: Db, boardId: string, userId: string, role: Role): Promise<void> {
   await db
     .insert(boardMembers)
     .values({ boardId, userId, role })
-    .onConflictDoUpdate({ target: [boardMembers.boardId, boardMembers.userId], set: { role } });
+    .onConflictDoUpdate({ target: [boardMembers.boardId, boardMembers.userId], set: { role, shareLinkId: null } });
 }
 
 export async function removeBoardMember(db: Db, boardId: string, userId: string): Promise<boolean> {

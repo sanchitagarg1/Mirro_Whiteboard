@@ -1,4 +1,4 @@
-import type { Role, WorkspaceAccess, WorkspaceRole } from '@mirro/shared';
+import type { Role, ShareLinkRole, WorkspaceAccess, WorkspaceRole } from '@mirro/shared';
 import { api } from './api';
 
 /** Workspaces, boards and members (P3). All calls use the sign-in cookie. */
@@ -69,6 +69,48 @@ export const setBoardMember = (boardId: string, email: string, role: Role) =>
 
 export const removeBoardMember = (boardId: string, userId: string) =>
   api(`/api/boards/${boardId}/members/${userId}`, { method: 'DELETE' });
+
+export interface ShareLink {
+  id: string;
+  role: ShareLinkRole;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+  createdBy: string | null;
+  joined: number;
+}
+
+export const listShareLinks = (boardId: string) => api<{ links: ShareLink[] }>(`/api/boards/${boardId}/share-links`);
+
+export const createShareLink = (boardId: string, role: ShareLinkRole, expiresInDays: number | null) =>
+  api<{ link: ShareLink; url: string }>(`/api/boards/${boardId}/share-links`, {
+    method: 'POST',
+    body: { role, expiresInDays },
+  });
+
+export const setShareLinkRole = (boardId: string, linkId: string, role: ShareLinkRole) =>
+  api(`/api/boards/${boardId}/share-links/${linkId}`, { method: 'PATCH', body: { role } });
+
+export const revokeShareLink = (boardId: string, linkId: string) =>
+  api(`/api/boards/${boardId}/share-links/${linkId}`, { method: 'DELETE' });
+
+export interface LinkPreview {
+  boardId: string;
+  boardName: string;
+  role: ShareLinkRole;
+  expiresAt: string | null;
+}
+
+/** What a share link grants (the token travels in the body, never in a URL). */
+export const inspectShareLink = (token: string) =>
+  api<LinkPreview>('/api/share-links/inspect', { method: 'POST', body: { token } });
+
+/** Joins through a link: with a name as a guest (returns the guest's own token), without one as the signed-in account. */
+export const joinShareLink = (token: string, name?: string) =>
+  api<{ boardId: string; as: 'account' | 'guest'; token?: string }>('/api/share-links/join', {
+    method: 'POST',
+    body: name === undefined ? { token } : { token, name },
+  });
 
 /** What each role means, in the words the UI uses. */
 export const ROLE_LABELS: Record<Role, string> = {

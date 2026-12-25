@@ -46,3 +46,7 @@ export const ACCESS_CLOSE_REASONS = { changed: 'access-changed', revoked: 'acces
  * the server takes the session from the cookie on the WebSocket handshake instead (the Origin check guards that).
  */
 export const COOKIE_SESSION_TOKEN = 'cookie-session';
+
+/** Roles a share link can grant (section 5). Ownership is never handed out by link. */
+export const SHARE_LINK_ROLES = ['editor', 'commenter', 'viewer'] as const;
+export type ShareLinkRole = (typeof SHARE_LINK_ROLES)[number];

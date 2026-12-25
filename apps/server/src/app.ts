@@ -1,5 +1,13 @@
 import { randomBytes } from 'node:crypto';
-import { authRoutes, boardAdminRoutes, boardRoutes, evalRoutes, metaRoutes, workspaceRoutes } from '@mirro/api';
+import {
+  authRoutes,
+  boardAdminRoutes,
+  boardRoutes,
+  evalRoutes,
+  metaRoutes,
+  shareLinkRoutes,
+  workspaceRoutes,
+} from '@mirro/api';
 import type { Database } from '@mirro/db';
 import type { Logger } from '@mirro/runtime';
 import type { SyncServer } from '@mirro/sync';
@@ -83,6 +91,7 @@ export function buildApp({ config, logger, database, state, sync }: AppDeps) {
   if (sync) {
     app.register(boardRoutes, { database, sync });
     app.register(boardAdminRoutes, { database, sync });
+    app.register(shareLinkRoutes, { database, sync, limits: config.rateLimits });
   }
 
   const sockets = attachWebSockets(app.server, {

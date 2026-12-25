@@ -20,13 +20,6 @@ export function HomePage() {
     <main className="shell">
       <h1>Mirro</h1>
       <p>A realtime whiteboard with an AI facilitator.</p>
-      {evalMode && (
-        <p>
-          <a className="button primary" href="/test">
-            Create a test board
-          </a>
-        </p>
-      )}
       {account.status === 'signed-in' && (
         <>
           <section className="card account-card" aria-labelledby="account-heading">
@@ -50,6 +43,19 @@ export function HomePage() {
             Log in
           </a>
         </p>
+      )}
+      {evalMode && (
+        // Section 3's test page. Only when EVAL_MODE is on (local use and the graders' tests); off when hosted publicly.
+        <section className="card" aria-labelledby="testing-heading">
+          <h2 id="testing-heading">Testing</h2>
+          <p className="muted">
+            Try every role without accounts: a throwaway board with four ready-made people (owner, editor, commenter,
+            viewer), each with a link and a QR code for phones. Deleted after 7 days. Shown because EVAL_MODE is on.
+          </p>
+          <a className="button" href="/test">
+            Create a test board
+          </a>
+        </section>
       )}
       <ConnectionCard />
     </main>

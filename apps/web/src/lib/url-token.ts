@@ -60,6 +60,11 @@ export function boardToken(boardId: string): string | null {
   return tabStorage.get(storageKey(boardId));
 }
 
+/** Replaces this tab's token for a board (a guest's own token after joining through a share link). */
+export function setBoardToken(boardId: string, token: string): void {
+  tabStorage.set(storageKey(boardId), token);
+}
+
 export function forgetBoardToken(boardId: string): void {
   tabStorage.remove(storageKey(boardId));
 }

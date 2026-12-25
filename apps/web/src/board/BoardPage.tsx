@@ -3,10 +3,11 @@ import { type FormEvent, useCallback, useEffect, useRef, useState, useSyncExtern
 import { BoardCanvas } from '../canvas/BoardCanvas';
 import { ApiError, api, type Me } from '../lib/api';
 import { navigate } from '../lib/router';
-import { boardToken, forgetBoardToken, urlToken } from '../lib/url-token';
+import { boardToken, forgetBoardToken, setBoardToken, urlToken } from '../lib/url-token';
 import { updateBoard } from '../lib/workspaces';
 import { mountAccessibleList } from './accessible-list';
 import { BoardSession, type ConnectionState, type Participant } from './board-session';
+import { JoinView } from './JoinView';
 import { SharePanel } from './SharePanel';
 
 type Problem = { title: string; detail: string };
@@ -16,7 +17,9 @@ type Problem = { title: string; detail: string };
  * the board opens with the browser's sign-in, and someone signed out is sent to log in first.
  */
 export function BoardPage({ boardId }: { boardId: string }) {
-  const [tabToken] = useState(() => boardToken(boardId));
+  const [tabToken, setTabToken] = useState(() => boardToken(boardId));
+  /** A share link's token is not an identity: the person joins first (as themselves, or as a guest). */
+  const joining = tabToken?.startsWith('msh_') === true;
   const [me, setMe] = useState<Me | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   /** Bumped to start a fresh connection and document (after the server ended ours because access changed). */
@@ -40,6 +43,11 @@ export function BoardPage({ boardId }: { boardId: string }) {
         });
       } else if (error instanceof ApiError && error.status === 401) {
         navigate(`/login?next=${encodeURIComponent(`/board/${boardId}`)}`);
+      } else if (error instanceof ApiError && error.status === 404 && tabToken?.startsWith('mgu_')) {
+        setProblem({
+          title: 'You no longer have access to this board',
+          detail: 'The link you joined with was revoked or has expired. Ask for a new link.',
+        });
       } else if (error instanceof ApiError && error.status === 404) {
         setProblem({
           title: 'Board not found',
@@ -55,12 +63,26 @@ export function BoardPage({ boardId }: { boardId: string }) {
   }, [boardId, tabToken]);
 
   useEffect(() => {
+    if (joining) return;
     let cancelled = false;
     void loadMe().then((result) => !cancelled && result && setMe(result));
     return () => {
       cancelled = true;
     };
-  }, [loadMe]);
+  }, [loadMe, joining]);
+
+  const onJoined = useCallback(
+    (guestToken: string | undefined) => {
+      if (guestToken) setBoardToken(boardId, guestToken);
+      else forgetBoardToken(boardId); // the account joined: its sign-in opens the board from now on
+      setTabToken(guestToken ?? null);
+    },
+    [boardId],
+  );
+  const onInvalidLink = useCallback(() => {
+    forgetBoardToken(boardId);
+    setProblem({ title: 'This link no longer works', detail: 'It was revoked or has expired. Ask for a new link.' });
+  }, [boardId]);
 
   /** The server changed our access (section 5): re-check, then carry on, reconnect fresh, or say it is gone. */
   const onAccessChange = useCallback(
@@ -83,6 +105,9 @@ export function BoardPage({ boardId }: { boardId: string }) {
   );
 
   if (problem) return <Message title={problem.title}>{problem.detail}</Message>;
+  if (joining && tabToken) {
+    return <JoinView boardId={boardId} token={tabToken} onJoined={onJoined} onInvalid={onInvalidLink} />;
+  }
   if (!me) {
     return <Message title="Opening the board…">Checking your access.</Message>;
   }
