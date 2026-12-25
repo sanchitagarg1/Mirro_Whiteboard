@@ -4,6 +4,7 @@ import {
   boolean,
   customType,
   index,
+  integer,
   pgTable,
   primaryKey,
   text,
@@ -193,6 +194,8 @@ export const boardVersions = pgTable(
     name: text('name'),
     kind: text('kind', { enum: ['auto', 'manual', 'pre-ai', 'pre-restore'] }).notNull(),
     state: bytea('state').notNull(),
+    /** How many objects the version holds, for the history list without decoding every state. */
+    objectCount: integer('object_count'),
     createdBy: text('created_by'),
     createdAt: createdAt(),
   },

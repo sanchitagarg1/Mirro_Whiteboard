@@ -23,6 +23,7 @@ export {
   type OperationErrorCode,
   type Origin,
   resizeObject,
+  restoreObjects,
   sendToBack,
   setText,
   textEdit,

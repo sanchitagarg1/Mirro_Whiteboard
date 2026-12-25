@@ -1,0 +1,1 @@
+ALTER TABLE "board_versions" ADD COLUMN "object_count" integer;

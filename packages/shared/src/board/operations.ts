@@ -480,6 +480,58 @@ function restack(doc: Y.Doc, ids: readonly string[], where: 'front' | 'back', { 
   }, origin);
 }
 
+/**
+ * Restore (section 5): makes the board's objects equal `target` (an older version's objects) as ONE new forward
+ * edit. Objects the version did not have are removed, missing ones are recreated with their original ids, and only
+ * the fields that differ are written (text by a minimal diff). Never a swap of the binary document: clients that
+ * reconnect later merge their own changes into the restored board instead of merging the old content back.
+ */
+export function restoreObjects(
+  doc: Y.Doc,
+  target: readonly BoardObject[],
+  { origin }: OperationContext,
+): { created: number; deleted: number; changed: number } {
+  return doc.transact(() => {
+    const objects = objectsMap(doc);
+    const wanted = new Map(target.map((object) => [object.id, object]));
+    let created = 0;
+    let deleted = 0;
+    let changed = 0;
+    for (const id of [...objects.keys()]) {
+      if (!wanted.has(id)) {
+        objects.delete(id);
+        deleted++;
+      }
+    }
+    for (const object of target) {
+      const map = objectMap(doc, object.id);
+      if (!map) {
+        const fresh = new Y.Map<unknown>();
+        for (const key of SCALAR_FIELDS) fresh.set(key, object[key]);
+        fresh.set('text', new Y.Text(object.text));
+        fresh.set('createdBy', object.createdBy);
+        objects.set(object.id, fresh);
+        created++;
+        continue;
+      }
+      const current = readObject(object.id, map);
+      let touched = false;
+      for (const key of SCALAR_FIELDS) {
+        if (current?.[key] !== object[key]) {
+          map.set(key, object[key]);
+          touched = true;
+        }
+      }
+      if (current?.text !== object.text) {
+        setTextField(map, object.text);
+        touched = true;
+      }
+      if (touched) changed++;
+    }
+    return { created, deleted, changed };
+  }, origin);
+}
+
 /** Applies `textEdit` to the object's Y.Text. */
 function setTextField(map: Y.Map<unknown>, next: string, cursor?: number): void {
   const ytext = map.get('text');

@@ -9,4 +9,5 @@ export { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from './passwords';
 export * from './schema';
 export * from './share-links';
 export * from './tokens';
+export * from './versions';
 export * from './workspaces';

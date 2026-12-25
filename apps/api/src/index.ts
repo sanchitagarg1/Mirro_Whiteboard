@@ -9,4 +9,5 @@ export { type EvalRoutesOptions, evalRoutes } from './eval-routes';
 export { type MetaRoutesOptions, metaRoutes } from './meta-routes';
 export { DEFAULT_RATE_LIMITS, RateLimiter, type RateLimits } from './rate-limit';
 export { type ShareLinkRoutesOptions, shareLinkRoutes } from './share-link-routes';
+export { type VersionRoutesOptions, versionRoutes } from './version-routes';
 export { requireAccount, type WorkspaceRoutesOptions, workspaceRoutes } from './workspace-routes';

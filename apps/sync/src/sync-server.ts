@@ -1,23 +1,32 @@
 import type { IncomingMessage } from 'node:http';
 import { Hocuspocus } from '@hocuspocus/server';
 import {
+  AUTO_VERSIONS_KEPT,
   appendBoardUpdate,
   compactBoard,
   type Database,
+  getVersionState,
   loadBoardHistory,
+  pruneAutoVersions,
   readCookieHeader,
   resolveBoardAccess,
   SESSION_COOKIE,
+  saveVersion,
+  type VersionInfo,
+  type VersionKind,
 } from '@mirro/db';
 import type { Logger } from '@mirro/runtime';
 import {
   ACCESS_CLOSE_REASONS,
+  type BoardObject,
   COOKIE_SESSION_TOKEN,
   canWriteDocument,
+  getObjects,
   getSchemaVersion,
   initBoard,
   type PresenceUser,
   type Role,
+  restoreObjects,
   WS_PATHS,
 } from '@mirro/shared';
 import type { RawData, WebSocket } from 'ws';
@@ -51,6 +60,12 @@ export interface SyncServerOptions {
   expirySweepMs?: number;
   /** Compact a board after this many new update rows (section 5: about 200). */
   compactAfterRows?: number;
+  /** Save an automatic version this often while a board keeps changing (section 5: every 10 minutes). */
+  autoVersionMs?: number;
+  /** How often boards are checked for a due automatic version (default 1 minute). */
+  autoVersionCheckMs?: number;
+  /** Automatic versions kept per board (section 5: the latest 50). */
+  keepAutoVersions?: number;
 }
 
 /** Origin of updates replayed from the database while a board loads. They are already stored. */
@@ -90,6 +105,9 @@ export function createSyncServer({
   flushDelayMs,
   expirySweepMs = 30_000,
   compactAfterRows = 200,
+  autoVersionMs = 10 * 60 * 1000,
+  autoVersionCheckMs = 60 * 1000,
+  keepAutoVersions = AUTO_VERSIONS_KEPT,
 }: SyncServerOptions) {
   const log = logger.child({ module: 'sync' });
   /** Update rows written per board since its last compaction (an estimate; compaction itself is exact). */
@@ -148,6 +166,38 @@ export function createSyncServer({
     }
   }
   const expirySweep = setInterval(() => sweepExpired(), expirySweepMs);
+
+  /** Per loaded board: changed since its last automatic version, and when that was. */
+  const versionActivity = new Map<string, { changed: boolean; lastVersionAt: number }>();
+
+  /** Saves an automatic version of a live document and keeps only the latest ones (section 5). */
+  async function autoVersion(boardId: string, document: Y.Doc): Promise<void> {
+    const activity = versionActivity.get(boardId);
+    if (activity) {
+      activity.changed = false;
+      activity.lastVersionAt = Date.now();
+    }
+    await saveVersion(database.db, {
+      boardId,
+      kind: 'auto',
+      state: Y.encodeStateAsUpdate(document),
+      objectCount: getObjects(document).length,
+    });
+    await pruneAutoVersions(database.db, boardId, keepAutoVersions);
+  }
+
+  /** Every board that kept changing for `autoVersionMs` gets an automatic version. */
+  const versionTimer = setInterval(() => {
+    const now = Date.now();
+    for (const [boardId, document] of hocuspocus.documents) {
+      const activity = versionActivity.get(boardId);
+      if (!activity?.changed || now - activity.lastVersionAt < autoVersionMs) continue;
+      autoVersion(boardId, document).catch((error: unknown) =>
+        log.warn({ err: error, boardId }, 'automatic version failed'),
+      );
+    }
+  }, autoVersionCheckMs);
+  versionTimer.unref();
   expirySweep.unref();
 
   const hocuspocus = new Hocuspocus<SyncContext>({
@@ -200,9 +250,15 @@ export function createSyncServer({
       }, LOAD_ORIGIN);
       // From here on every change is stored. Registered synchronously, so no update can be missed.
       document.on('update', (update: Uint8Array, origin: unknown) => {
-        if (origin !== LOAD_ORIGIN) updateLog.enqueue(documentName, update);
+        if (origin !== LOAD_ORIGIN) {
+          updateLog.enqueue(documentName, update);
+          const activity = versionActivity.get(documentName);
+          if (activity) activity.changed = true;
+        }
       });
       if (getSchemaVersion(document) === undefined) initBoard(document, { origin: SERVER_ORIGIN });
+      // Tracked from here: the schema marker on a brand-new board is not a change worth a version.
+      versionActivity.set(documentName, { changed: false, lastVersionAt: Date.now() });
       rowsSinceCompaction.set(documentName, history.updates.length);
       if (history.updates.length >= compactAfterRows) void compact(documentName);
       log.info(
@@ -247,9 +303,16 @@ export function createSyncServer({
       );
     },
 
-    async beforeUnloadDocument({ documentName }) {
+    async beforeUnloadDocument({ documentName, document }) {
       await updateLog.flush(documentName); // nothing may be lost when the last client leaves
       awarenessOwners.delete(documentName);
+      // A session that changed the board ends with an automatic version (not during shutdown, which must be quick).
+      if (!closing && versionActivity.get(documentName)?.changed) {
+        await autoVersion(documentName, document).catch((error: unknown) =>
+          log.warn({ err: error, boardId: documentName }, 'automatic version at unload failed'),
+        );
+      }
+      versionActivity.delete(documentName);
     },
 
     async afterUnloadDocument({ documentName }) {
@@ -356,6 +419,41 @@ export function createSyncServer({
     },
     /** Compacts a board now (normally triggered by row count and by the last person leaving). */
     compact,
+    /** Saves a version of the board as it is now (named by a person, or before an AI edit or a restore). */
+    async saveVersion(
+      boardId: string,
+      {
+        kind,
+        name,
+        createdBy,
+      }: { kind: Exclude<VersionKind, 'auto'>; name?: string | null; createdBy?: string | null },
+    ): Promise<VersionInfo> {
+      const snapshot = await api.withBoard(boardId, {}, (document) => ({
+        state: Y.encodeStateAsUpdate(document),
+        objectCount: getObjects(document).length,
+      }));
+      return saveVersion(database.db, { boardId, kind, name, createdBy, ...snapshot });
+    },
+    /**
+     * Restores a version (section 5): saves the current board as a "pre-restore" version, then makes the live board
+     * equal the version's objects in ONE forward edit that everyone connected receives, and waits until it is stored.
+     * Null if the board has no such version.
+     */
+    async restoreVersion(
+      boardId: string,
+      versionId: string,
+      { userId }: { userId: string | null },
+    ): Promise<{ preRestore: VersionInfo; restored: ReturnType<typeof restoreObjects> } | null> {
+      const state = await getVersionState(database.db, boardId, versionId);
+      if (!state) return null;
+      const target = objectsOfState(state);
+      const preRestore = await api.saveVersion(boardId, { kind: 'pre-restore', createdBy: userId });
+      const restored = await api.withBoard(boardId, {}, (document) =>
+        restoreObjects(document, target, { origin: { source: 'restore', userId, versionId } }),
+      );
+      await updateLog.flushed(boardId);
+      return { preRestore, restored };
+    },
     /**
      * Shutdown (section 3: "clean shutdown that saves pending edits"). Pending updates are stored FIRST, so
      * durability never depends on unload hooks. Then everyone is disconnected and boards unload; Hocuspocus waits for
@@ -365,6 +463,7 @@ export function createSyncServer({
     async close({ timeoutMs = 5_000 }: { timeoutMs?: number } = {}): Promise<void> {
       closing = true;
       clearInterval(expirySweep);
+      clearInterval(versionTimer);
       await updateLog.flushAll();
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timedOut = new Promise<'timeout'>((resolve) => {
@@ -381,6 +480,17 @@ export function createSyncServer({
 }
 
 /** Snapshot plus updates, applied to a fresh document and encoded as one state (deleted content is dropped). */
+/** The objects stored in a version's state. */
+export function objectsOfState(state: Uint8Array): BoardObject[] {
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, state);
+    return getObjects(doc);
+  } finally {
+    doc.destroy();
+  }
+}
+
 function mergeIntoState(snapshot: Uint8Array | null, updates: Uint8Array[]): Uint8Array {
   const doc = new Y.Doc();
   try {

@@ -6,6 +6,7 @@ import {
   evalRoutes,
   metaRoutes,
   shareLinkRoutes,
+  versionRoutes,
   workspaceRoutes,
 } from '@mirro/api';
 import type { Database } from '@mirro/db';
@@ -92,6 +93,7 @@ export function buildApp({ config, logger, database, state, sync }: AppDeps) {
     app.register(boardRoutes, { database, sync });
     app.register(boardAdminRoutes, { database, sync });
     app.register(shareLinkRoutes, { database, sync, limits: config.rateLimits });
+    app.register(versionRoutes, { database, sync });
   }
 
   const sockets = attachWebSockets(app.server, {

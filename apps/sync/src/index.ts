@@ -1,5 +1,6 @@
 export {
   createSyncServer,
+  objectsOfState,
   type SyncContext,
   type SyncRoute,
   type SyncServer,
