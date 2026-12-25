@@ -464,6 +464,34 @@ describe('AI diagrams and summaries (section 6 (b) and (c))', () => {
     expect(result.actionItems.map((item) => item.sources)).toEqual([[ids[2]], [ids[3]]]);
   });
 
+  it('a summary reads what people wrote: a selected frame stands for its notes; titles and arrow labels are not notes', async () => {
+    const session: Session = (await call(null, 'POST', '/api/eval/session')).body;
+    const add = async (body: Record<string, unknown>) =>
+      (await call(session.editor_token, 'POST', `/api/boards/${session.board_id}/objects`, body)).body.id as string;
+    const frame = await add({ type: 'frame', x: 0, y: 0, w: 600, h: 400, text: 'Retro' });
+    const inside = await add({
+      type: 'sticky',
+      x: 40,
+      y: 60,
+      w: 160,
+      h: 120,
+      text: 'Fix the login bug',
+      parentId: frame,
+    });
+    const outside = await add({ type: 'sticky', x: 900, y: 0, w: 160, h: 120, text: 'Not selected' });
+    await add({ type: 'connector', x: 200, y: 100, w: 700, h: 0, text: 'depends on', from: inside, to: outside });
+
+    const selected = await start(session, { kind: 'summary', input: { objectIds: [frame], viewport: view } });
+    expect(selected.status).toBe(202);
+    expect((await getAiJob(database.db, selected.body.job.id))?.input).toEqual({ objectIds: [inside], viewport: view });
+
+    const whole = await start(session, { kind: 'summary', input: { viewport: view } });
+    expect((await getAiJob(database.db, whole.body.job.id))?.input).toEqual({
+      objectIds: [outside, inside], // reading order: top to bottom, then left to right
+      viewport: view,
+    });
+  });
+
   it('refuses a diagram without a description, and a summary of an empty board', async () => {
     const session: Session = (await call(null, 'POST', '/api/eval/session')).body;
     expect((await start(session, { kind: 'diagram', input: { prompt: 'x', viewport: view } })).status).toBe(400);

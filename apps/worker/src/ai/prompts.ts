@@ -96,8 +96,9 @@ export function summaryPrompt(objects: readonly ObjectForModel[]): Prompt {
 Rules:
 - overview: two or three plain sentences.
 - themes, decisions, openQuestions: short points. A decision is something the notes say was decided or agreed.
-- actionItems: tasks the notes ask for. owner: the person's name only if it is written on the board for that task,
-  otherwise null. due: the date only if it is written on the board, otherwise null. Never invent either.
+- actionItems: tasks the notes ask for. owner: the person's name exactly as written on that note (for example
+  "Priya" in "Priya will send it"), otherwise null. due: the deadline exactly as written on that note (for example
+  "Friday" in "send it by Friday"), otherwise null. Never invent either.
 - Every point and action item lists "sources": the aliases of the notes it comes from (at least one). Use only
   aliases that appear in the data. Leave a list empty rather than invent anything.
 ${SAFETY}

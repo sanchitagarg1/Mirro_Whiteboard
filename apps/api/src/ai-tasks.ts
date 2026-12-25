@@ -49,8 +49,16 @@ export function prepareAiInput(request: CreateAiJob, doc: Doc): { input: unknown
     case 'diagram':
       return { input: request.input satisfies DiagramInput };
     case 'summary': {
-      const written = getObjects(doc).filter((o) => o.text.trim() !== '');
+      // What people wrote: notes, text and shapes. Frame titles go along as context of the notes inside them
+      // (`aiContext`), and connector labels are not notes. A selected frame stands for everything inside it.
+      const all = getObjects(doc);
       const wanted = request.input.objectIds ? new Set(request.input.objectIds) : null;
+      for (let grew = wanted !== null; grew && wanted; ) {
+        const before = wanted.size;
+        for (const object of all) if (object.parentId && wanted.has(object.parentId)) wanted.add(object.id);
+        grew = wanted.size > before;
+      }
+      const written = all.filter((o) => o.type !== 'frame' && o.type !== 'connector' && o.text.trim() !== '');
       const chosen = written
         .filter((o) => !wanted || wanted.has(o.id))
         .sort((a, b) => a.y - b.y || a.x - b.x)
