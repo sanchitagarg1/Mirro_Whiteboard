@@ -16,6 +16,7 @@ import type { Database } from '@mirro/db';
 import type { Logger } from '@mirro/runtime';
 import type { SyncServer } from '@mirro/sync';
 import Fastify from 'fastify';
+import { registerBodyParsers } from './body-parsing';
 import type { Config } from './config';
 import { echoRoute } from './echo';
 import { registerInternalRoutes } from './internal';
@@ -81,6 +82,8 @@ export function buildApp({ config, logger, database, state, sync }: AppDeps) {
     request.log.error({ err: error }, 'request failed');
     return reply.code(500).send({ error: 'internal', message: 'internal error' });
   });
+
+  registerBodyParsers(app);
 
   // What the server last heard from the AI worker (its provider, whether it is running), for the AI panel.
   const aiStatus = new AiWorkerStatus();
