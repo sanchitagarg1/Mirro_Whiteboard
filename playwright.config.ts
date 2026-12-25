@@ -24,7 +24,8 @@ export default defineConfig({
   },
   projects: [{ name: 'desktop', use: { ...devices['Desktop Chrome'], ...(channel ? { channel } : {}) } }],
   webServer: {
-    command: 'npm run build && node --enable-source-maps apps/server/dist/main.js',
+    // The server and the AI worker (forced to the built-in demo AI, so tests never use a real key).
+    command: 'npm run build && node scripts/e2e-server.mjs',
     url: `http://127.0.0.1:${port}/readyz`,
     timeout: 180_000,
     reuseExistingServer: false,

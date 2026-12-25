@@ -1,4 +1,4 @@
-import { type AlignMode, OBJECT_COLORS, type ObjectColor, paintFor } from '@mirro/shared';
+import { type AlignMode, getObject, OBJECT_COLORS, type ObjectColor, paintFor } from '@mirro/shared';
 import { type CSSProperties, type ReactNode, useSyncExternalStore } from 'react';
 import { useStore } from 'zustand';
 import type { BoardSession } from '../board/board-session';
@@ -157,15 +157,18 @@ export function Toolbar({
   ui,
   session,
   canEdit,
+  onCluster,
 }: {
   editor: BoardEditor;
   ui: UiStore;
   session: BoardSession;
   canEdit: boolean;
+  onCluster?: (stickyIds: string[]) => void;
 }) {
   const tool = useStore(ui, (state) => state.tool);
   const color = useStore(ui, (state) => state.color);
   const selected = useStore(ui, (state) => state.selection.length);
+  const selectedStickies = useStore(ui, (state) => selectedStickyIds(session, state.selection).length);
   const { canUndo, canRedo } = useUndoState(session);
 
   return (
@@ -283,6 +286,19 @@ export function Toolbar({
               </Icon>
             </button>
           </div>
+          {onCluster && selectedStickies >= 2 && (
+            <div className="toolbar-group">
+              <button
+                type="button"
+                className="tool-button text-button"
+                onClick={() => onCluster(selectedStickyIds(session, ui.getState().selection))}
+                title={`Group the ${selectedStickies} selected sticky notes into themes with the AI`}
+                data-testid="cluster-selection"
+              >
+                Cluster with AI
+              </button>
+            </div>
+          )}
           {selected >= 2 && (
             // Shown only for a multiple selection, so the toolbar stays short the rest of the time.
             <div className="toolbar-group" data-testid="align-tools">
@@ -308,4 +324,9 @@ export function Toolbar({
       )}
     </div>
   );
+}
+
+/** The sticky notes among the selected objects (the AI clusters stickies only). */
+export function selectedStickyIds(session: BoardSession, selection: readonly string[]): string[] {
+  return selection.filter((id) => getObject(session.doc, id)?.type === 'sticky');
 }

@@ -68,6 +68,7 @@ export class BoardSession {
   private readonly listeners = new Set<() => void>();
   private readonly participantListeners = new Set<() => void>();
   private readonly accessListeners = new Set<(change: 'closed' | 'updated') => void>();
+  private readonly messageListeners = new Set<(message: unknown) => void>();
 
   constructor(
     readonly boardId: string,
@@ -126,6 +127,7 @@ export class BoardSession {
         if ((message as { type?: unknown })?.type === ACCESS_CLOSE_REASONS.changed) {
           for (const listener of this.accessListeners) listener('updated');
         }
+        for (const listener of this.messageListeners) listener(message);
       },
       onUnsyncedChanges: ({ number }) => {
         if (number !== this.snapshot.unsynced) this.update({ unsynced: number });
@@ -159,6 +161,12 @@ export class BoardSession {
   onAccessChange(listener: (change: 'closed' | 'updated') => void): () => void {
     this.accessListeners.add(listener);
     return () => this.accessListeners.delete(listener);
+  }
+
+  /** Messages the server sends everyone on the board over this socket (AI job progress, section 6). */
+  onMessage(listener: (message: unknown) => void): () => void {
+    this.messageListeners.add(listener);
+    return () => this.messageListeners.delete(listener);
   }
 
   subscribeParticipants = (listener: () => void): (() => void) => {

@@ -217,6 +217,16 @@ export class CanvasView {
     this.setCamera(bounds ? fitBounds(bounds, this.viewport) : centeredOnOrigin(this.viewport));
   }
 
+  /**
+   * Shows an area of the board (an AI result), zooming out as needed but never in past 100%. `covered`: pixels on
+   * the right or at the bottom of the canvas hidden by a panel, so the area lands in the part people can see.
+   */
+  showBounds(bounds: Bounds, covered: { right?: number; bottom?: number } = {}): void {
+    const width = Math.max(this.viewport.width - (covered.right ?? 0), this.viewport.width / 3);
+    const height = Math.max(this.viewport.height - (covered.bottom ?? 0), this.viewport.height / 3);
+    this.setCamera(fitBounds(bounds, { width, height }, 64, 1));
+  }
+
   // --- hooks for the editor -------------------------------------------------------------------------------------
 
   setInputHandler(handler: InputHandler | null): void {

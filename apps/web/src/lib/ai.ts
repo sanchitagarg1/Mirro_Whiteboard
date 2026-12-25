@@ -1,0 +1,44 @@
+import type { AiJobInfo, AiJobState, AiProviderName, AiWorkerInfo } from '@mirro/shared';
+import { api } from './api';
+
+/** The AI jobs API (section 6). `token`: the tab's own token (guests, eval links), or null for the sign-in. */
+export const listAiJobs = (boardId: string, token: string | null) =>
+  api<{ jobs: AiJobInfo[]; worker: AiWorkerInfo }>(`/api/boards/${boardId}/ai/jobs`, { token });
+
+export const startCluster = (boardId: string, token: string | null, stickyIds: string[]) =>
+  api<{ job: AiJobInfo }>(`/api/boards/${boardId}/ai/jobs`, {
+    method: 'POST',
+    token,
+    body: { kind: 'cluster', input: { stickyIds } },
+  });
+
+export const cancelAiJob = (boardId: string, token: string | null, jobId: string) =>
+  api<{ job: AiJobInfo }>(`/api/boards/${boardId}/ai/jobs/${jobId}/cancel`, { method: 'POST', token });
+
+export const retryAiJob = (boardId: string, token: string | null, jobId: string) =>
+  api<{ job: AiJobInfo }>(`/api/boards/${boardId}/ai/jobs/${jobId}/retry`, { method: 'POST', token });
+
+/** Section 6's states as people read them. */
+export const STATE_LABELS: Record<AiJobState, string> = {
+  queued: 'Waiting for the AI',
+  reading: 'Reading the board',
+  thinking: 'Thinking',
+  arranging: 'Arranging',
+  applying: 'Applying',
+  done: 'Done',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+};
+
+/** The running states in order, for the progress steps. */
+export const PROGRESS_STATES: readonly AiJobState[] = ['queued', 'reading', 'thinking', 'arranging', 'applying'];
+
+/** Which AI answered. The built-in provider is always labelled as such (section 6). */
+export function providerLabel(provider: AiProviderName | null): string | null {
+  if (provider === 'demo') return 'Demo AI, no key set';
+  if (provider === 'gemini') return 'Gemini';
+  if (provider === 'groq') return 'Groq';
+  return null;
+}
+
+export const JOB_KIND_LABELS: Record<AiJobInfo['kind'], string> = { cluster: 'Cluster stickies' };

@@ -1,12 +1,15 @@
-import { COOKIE_SESSION_TOKEN, getObjects } from '@mirro/shared';
+import { type AiJobInfo, COOKIE_SESSION_TOKEN, getAiBatch, getObject, getObjects, unionBounds } from '@mirro/shared';
 import { type FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { BoardCanvas } from '../canvas/BoardCanvas';
+import { BoardCanvas, type CanvasHandle } from '../canvas/BoardCanvas';
 import { ApiError, api, type Me } from '../lib/api';
+import { friendlyError } from '../lib/errors';
 import { navigate } from '../lib/router';
 import { tabStorage } from '../lib/storage';
 import { boardToken, forgetBoardToken, setBoardToken, urlToken } from '../lib/url-token';
 import { updateBoard } from '../lib/workspaces';
+import { AiPanel, AiToast } from './AiPanel';
 import { mountAccessibleList } from './accessible-list';
+import { AiJobs } from './ai-jobs';
 import { BoardSession, type ConnectionState, type Participant } from './board-session';
 import { HistoryPanel } from './HistoryPanel';
 import { JoinView } from './JoinView';
@@ -146,6 +149,10 @@ function BoardView({
   const [session, setSession] = useState<BoardSession | null>(null);
   const [sharing, setSharing] = useState(false);
   const [history, setHistory] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiJobs, setAiJobs] = useState<AiJobs | null>(null);
+  const [canvas, setCanvas] = useState<CanvasHandle | null>(null);
   /** For API calls: the tab's own token (guests, eval links), or none so the sign-in cookie is used. */
   const apiToken = token === COOKIE_SESSION_TOKEN ? null : token;
   const listRef = useRef<HTMLUListElement>(null);
@@ -155,6 +162,50 @@ function BoardView({
     setSession(created);
     return () => created.destroy();
   }, [boardId, token, me.user.id]);
+
+  useEffect(() => {
+    if (!session) return;
+    const created = new AiJobs(session, apiToken);
+    setAiJobs(created);
+    return () => created.destroy();
+  }, [session, apiToken]);
+
+  /** Moves the view to an AI result: the frames it made, which land next to everything else on the board. */
+  const showAiResult = useCallback(
+    (job: AiJobInfo) => {
+      if (!session || !canvas) return;
+      const ids = getAiBatch(session.doc, job.id)?.created ?? [];
+      const bounds = unionBounds(
+        ids.flatMap((id) => {
+          const object = getObject(session.doc, id);
+          return object
+            ? [{ minX: object.x, minY: object.y, maxX: object.x + object.w, maxY: object.y + object.h }]
+            : [];
+        }),
+      );
+      if (bounds) canvas.view.showBounds(bounds, coveredByAiPanel());
+    },
+    [session, canvas],
+  );
+
+  // Your own request finished: show its result (it may be outside the view).
+  useEffect(
+    () =>
+      aiJobs?.onFinished((job) => {
+        if (job.state === 'done' && aiJobs.wasStartedHere(job.id)) showAiResult(job);
+      }),
+    [aiJobs, showAiResult],
+  );
+
+  const clusterWithAi = useCallback(
+    (stickyIds: string[]) => {
+      if (!aiJobs) return;
+      setAiOpen(true);
+      setAiError(null);
+      aiJobs.cluster(stickyIds).catch((caught: unknown) => setAiError(friendlyError(caught)));
+    },
+    [aiJobs],
+  );
 
   const snapshot = useSyncExternalStore(session?.subscribe ?? noSubscription, session?.getSnapshot ?? noSnapshot);
   // With changes the server refused (edit access lost while offline), the page waits for the person to download or
@@ -195,6 +246,15 @@ function BoardView({
         </span>
         {!me.canEdit && <span className="badge">Read-only</span>}
         {session && <Participants session={session} />}
+        <button
+          type="button"
+          className="button compact"
+          aria-pressed={aiOpen}
+          onClick={() => setAiOpen((open) => !open)}
+          data-testid="ai-button"
+        >
+          AI
+        </button>
         <button type="button" className="button compact" onClick={() => setHistory(true)}>
           History
         </button>
@@ -207,7 +267,30 @@ function BoardView({
 
       <main className="board-stage">
         <h1 className="visually-hidden">{name}</h1>
-        {session && <BoardCanvas session={session} canEdit={me.canEdit} userId={me.user.id} />}
+        {session && (
+          <BoardCanvas
+            session={session}
+            canEdit={me.canEdit}
+            userId={me.user.id}
+            onReady={setCanvas}
+            onCluster={me.canEdit ? clusterWithAi : undefined}
+          />
+        )}
+        {session && aiJobs && aiOpen && (
+          <AiPanel
+            jobs={aiJobs}
+            session={session}
+            canvas={canvas}
+            canEdit={me.canEdit}
+            error={aiError}
+            onCluster={clusterWithAi}
+            onShow={showAiResult}
+            onClose={() => setAiOpen(false)}
+          />
+        )}
+        {aiJobs && (
+          <AiToast jobs={aiJobs} userId={me.user.id} onShow={showAiResult} onOpenPanel={() => setAiOpen(true)} />
+        )}
       </main>
 
       <ul ref={listRef} className="visually-hidden" aria-label="Objects on this board" data-testid="board-objects" />
@@ -301,6 +384,15 @@ export function RenameInput({
       onBlur={(event) => onBlur?.(event.currentTarget)}
     />
   );
+}
+
+/** How much of the canvas the open AI panel hides: on the right (beside it), or at the bottom (phone sheet). */
+function coveredByAiPanel(): { right?: number; bottom?: number } {
+  const panel = document.querySelector('[data-testid="ai-panel"]')?.getBoundingClientRect();
+  const canvas = document.querySelector('[data-testid="canvas"]')?.getBoundingClientRect();
+  if (!panel || !canvas) return {};
+  const sheet = panel.left - canvas.left < canvas.width / 4;
+  return sheet ? { bottom: canvas.bottom - panel.top + 16 } : { right: canvas.right - panel.left + 16 };
 }
 
 const meKey = (boardId: string) => `mirro.board-me.${boardId}`;

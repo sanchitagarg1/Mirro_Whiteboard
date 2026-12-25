@@ -22,15 +22,27 @@ interface Mounted {
   editor: BoardEditor;
 }
 
+/** What the page around the canvas may use: the camera and the selection (the AI panel, step 26). */
+export interface CanvasHandle {
+  view: CanvasView;
+  ui: UiStore;
+}
+
 /** Mounts the framework-free CanvasView and adds the small amount of UI around it. */
 export function BoardCanvas({
   session,
   canEdit,
   userId,
+  onReady,
+  onCluster,
 }: {
   session: BoardSession;
   canEdit: boolean;
   userId: string | null;
+  /** Called with the mounted canvas, and with null when it goes away. */
+  onReady?: (handle: CanvasHandle | null) => void;
+  /** Asks the AI to cluster these stickies (the toolbar's button for a selection of stickies). */
+  onCluster?: (stickyIds: string[]) => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
@@ -49,12 +61,14 @@ export function BoardCanvas({
     const ui = createUiStore();
     const editor = new BoardEditor(view, session, ui, { canEdit, userId, textLayer: textLayerRef.current });
     setMounted({ view, ui, editor });
+    onReady?.({ view, ui });
     return () => {
+      onReady?.(null);
       editor.destroy();
       view.destroy();
       setMounted(null);
     };
-  }, [session, canEdit, userId]);
+  }, [session, canEdit, userId, onReady]);
 
   return (
     <div className="canvas-frame">
@@ -75,7 +89,7 @@ export function BoardCanvas({
       <div ref={textLayerRef} className="text-layer" />
       {mounted && (
         <>
-          <Toolbar editor={mounted.editor} ui={mounted.ui} session={session} canEdit={canEdit} />
+          <Toolbar editor={mounted.editor} ui={mounted.ui} session={session} canEdit={canEdit} onCluster={onCluster} />
           <EmptyState view={mounted.view} canEdit={canEdit} />
           {minimap && <MinimapPanel view={mounted.view} />}
           <ZoomControls view={mounted.view} minimap={minimap} onToggleMinimap={toggleMinimap} />
