@@ -151,3 +151,42 @@ test('an object added while the board is open is drawn at once', async ({ page, 
   await expect(canvas).toHaveAttribute('data-rendered', '1');
   await expect(page.getByTestId('object-count')).toHaveText('1 object on this board.');
 });
+
+test('panning reuses a drawn scene, and any change to an object still shows at once', async ({ page, request }) => {
+  const session = await newSession(request);
+  const id = await addObject(request, session, { type: 'sticky', x: 0, y: 0, w: 200, h: 200, text: '', color: 'blue' });
+  await addObject(request, session, { type: 'rect', x: 600, y: 400, w: 100, h: 100, text: '' });
+  const canvas = await openBoard(page, session, session.viewer_token);
+  await expect(canvas).toHaveAttribute('data-rendered', '2');
+
+  const pixelAt = (world: { x: number; y: number }) =>
+    page.evaluate(
+      async ({ world }) => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const host = document.querySelector('[data-testid="canvas"]') as HTMLElement;
+        const scene = document.querySelector('canvas.layer-scene') as HTMLCanvasElement;
+        const { cameraX, cameraY, zoom } = host.dataset;
+        const dpr = window.devicePixelRatio;
+        const x = Math.round((world.x - Number(cameraX)) * Number(zoom) * dpr);
+        const y = Math.round((world.y - Number(cameraY)) * Number(zoom) * dpr);
+        return Array.from(scene.getContext('2d')?.getImageData(x, y, 1, 1).data ?? []).slice(0, 3);
+      },
+      { world },
+    );
+
+  // Pan a little (the scene is copied from its cache), then sample inside the sticky.
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error('no canvas');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(40, 25);
+  await expect(canvas).not.toHaveAttribute('data-camera-x', '0.00');
+  expect(await pixelAt({ x: 30, y: 100 })).toEqual([0xcf, 0xe5, 0xff]); // light blue sticky
+
+  // Someone recolours it: the cached scene is stale and the new colour shows without any camera move.
+  const response = await request.patch(`/api/boards/${session.board_id}/objects/${id}`, {
+    headers: { authorization: `Bearer ${session.owner_token}` },
+    data: { color: 'pink' },
+  });
+  expect(response.status()).toBe(200);
+  await expect.poll(() => pixelAt({ x: 30, y: 100 })).toEqual([0xff, 0xd0, 0xe8]); // light pink sticky
+});

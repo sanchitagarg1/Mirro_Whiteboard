@@ -2,6 +2,8 @@ import { type Bounds, itemBounds, type Point, paintFor, unionBounds } from '@mir
 import { visibleBounds } from './camera';
 import type { CanvasView } from './canvas-view';
 
+const MIN_REDRAW_MS = 100;
+
 /** The board area the minimap shows: everything on the board plus the current view, with a small margin. */
 export function minimapArea(content: Bounds | null, visible: Bounds): Bounds {
   const all = content ? (unionBounds([content, visible]) as Bounds) : visible;
@@ -30,6 +32,8 @@ export function minimapTransform(area: Bounds, width: number, height: number) {
  */
 export class Minimap {
   private scheduled = 0;
+  private waiting: ReturnType<typeof setTimeout> | undefined;
+  private lastDraw = 0;
   /** While dragging, the shown area stays fixed, so the map does not slide under the pointer. */
   private frozenArea: Bounds | null = null;
   private dragPointer: number | null = null;
@@ -74,13 +78,27 @@ export class Minimap {
 
   destroy(): void {
     cancelAnimationFrame(this.scheduled);
+    clearTimeout(this.waiting);
     for (const cleanup of this.cleanups) cleanup();
   }
 
+  /**
+   * At most about 10 redraws a second (and always one after the last change): the map is a glance, and redrawing
+   * every object on every frame of a pan would take time from the board itself.
+   */
   private schedule = () => {
-    if (this.scheduled) return;
+    if (this.scheduled || this.waiting) return;
+    const wait = Math.max(0, this.lastDraw + MIN_REDRAW_MS - performance.now());
+    if (wait > 0) {
+      this.waiting = setTimeout(() => {
+        this.waiting = undefined;
+        this.schedule();
+      }, wait);
+      return;
+    }
     this.scheduled = requestAnimationFrame(() => {
       this.scheduled = 0;
+      this.lastDraw = performance.now();
       this.draw();
     });
   };

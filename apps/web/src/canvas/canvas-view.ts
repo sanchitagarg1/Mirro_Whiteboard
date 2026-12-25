@@ -1,3 +1,4 @@
+import type { HocuspocusProvider } from '@hocuspocus/provider';
 import {
   type BoardObject,
   type Bounds,
@@ -18,7 +19,7 @@ import {
   unionBounds,
 } from '@mirro/shared';
 import RBush from 'rbush';
-import type { BoardSession } from '../board/board-session';
+import type * as Y from 'yjs';
 import {
   type Camera,
   centeredOnOrigin,
@@ -75,6 +76,17 @@ export type OverlayPainter = (ctx: CanvasRenderingContext2D, camera: Camera) => 
  *   R-tree (rbush); a frame paints only what intersects the visible area.
  * - Nothing is drawn unless something changed: each layer has a dirty flag and frames are scheduled on demand.
  */
+/**
+ * What the canvas needs from a board: its document, when it is first in sync (to fit the view), and presence for
+ * cursors. A live BoardSession provides it; so does a read-only version preview (no connection, no cursors).
+ */
+export interface CanvasSource {
+  doc: Y.Doc;
+  subscribe(listener: () => void): () => void;
+  getSnapshot(): { state: string };
+  provider: Pick<HocuspocusProvider, 'awareness' | 'setAwarenessField'>;
+}
+
 export class CanvasView {
   private camera: Camera = { x: 0, y: 0, zoom: 1 };
   private viewport: Viewport = { width: 0, height: 0 };
@@ -95,6 +107,20 @@ export class CanvasView {
   private gridPattern: CanvasPattern | null = null;
 
   private hasFittedOnce = false;
+  /**
+   * The objects around the view, drawn once and reused while the camera only pans (see paintScene). Any change to
+   * what objects look like bumps `sceneVersion`, which makes it stale.
+   */
+  private sceneCache: {
+    canvas: HTMLCanvasElement;
+    zoom: number;
+    dpr: number;
+    version: number;
+    px: number;
+    py: number;
+    bounds: Bounds;
+  } | null = null;
+  private sceneVersion = 0;
   private spaceHeld = false;
   private panning: { pointerId: number; last: Point } | null = null;
   private lastCursorSent = 0;
@@ -116,7 +142,7 @@ export class CanvasView {
 
   constructor(
     private readonly host: HTMLElement,
-    private readonly session: BoardSession,
+    private readonly session: CanvasSource,
   ) {
     this.canvases = {
       scene: this.addCanvas('scene'),
@@ -139,12 +165,13 @@ export class CanvasView {
     dark.addEventListener('change', onTheme);
     this.cleanups.push(() => dark.removeEventListener('change', onTheme));
 
+    // Objects first, then the size: a document that is already complete (a version preview) fits its content at once.
+    this.loadAll();
     const resize = new ResizeObserver(() => this.resize());
     resize.observe(host);
     this.cleanups.push(() => resize.disconnect());
     this.resize();
 
-    this.loadAll();
     this.cleanups.push(observeObjects(session.doc, (ids) => this.applyChanges(ids)));
     this.cleanups.push(session.subscribe(() => this.fitOnFirstSync()));
     const awareness = session.provider.awareness;
@@ -465,7 +492,14 @@ export class CanvasView {
 
   // --- painting ------------------------------------------------------------------------------------------------
 
+  /** Something changed what is drawn (objects, theme, a drag preview, editing): repaint, and the scene cache is stale. */
   private invalidate(...layers: Layer[]): void {
+    if (layers.includes('scene')) this.sceneVersion++;
+    this.repaint(...layers);
+  }
+
+  /** Only the view moved or resized: repaint, reusing the scene cache where it still covers the view. */
+  private repaint(...layers: Layer[]): void {
     for (const layer of layers) this.dirty.add(layer);
     if (this.frameRequested) return;
     this.frameRequested = true;
@@ -480,12 +514,100 @@ export class CanvasView {
     if (this.dirty.has('cursors')) this.paintCursors();
     this.dirty.clear();
     this.host.dataset.frameMs = (performance.now() - started).toFixed(2);
+    // Section 8's load time: navigation start to the first frame painted with the board in sync (fitted to it).
+    if (this.hasFittedOnce && this.host.dataset.firstDrawMs === undefined) {
+      this.host.dataset.firstDrawMs = String(Math.round(performance.now()));
+    }
   }
 
+  /**
+   * Paints the scene. Panning with many objects in view is the expensive case (P4's performance target), and a pan
+   * does not change how anything looks: so the objects around the view are drawn once into a cache, and each frame
+   * of a pan only copies that image at the new offset. The cache is redrawn when the view leaves it, the zoom
+   * changes, or anything about the objects changes; during a drag preview the scene is painted directly.
+   */
   private paintScene(): void {
     const ctx = this.contexts.scene;
     this.clear('scene');
     this.paintGrid(ctx);
+    if (!this.preview && this.paintFromCache(ctx)) return;
+    this.paintSceneDirectly(ctx);
+  }
+
+  /** Copies the cached scene to the screen, redrawing the cache first if it does not cover the view. */
+  private paintFromCache(ctx: CanvasRenderingContext2D): boolean {
+    const { zoom } = this.camera;
+    const view = visibleBounds(this.camera, this.viewport);
+    const content = this.contentBounds();
+    if (!content) {
+      this.host.dataset.rendered = '0';
+      return true;
+    }
+    // What must be in the cache: the content that is (nearly) in view.
+    const pad = 32 / zoom;
+    const needed = {
+      minX: Math.max(view.minX - pad, content.minX),
+      minY: Math.max(view.minY - pad, content.minY),
+      maxX: Math.min(view.maxX + pad, content.maxX),
+      maxY: Math.min(view.maxY + pad, content.maxY),
+    };
+    let cache = this.sceneCache;
+    const fresh = cache?.zoom === zoom && cache.dpr === this.dpr && cache.version === this.sceneVersion;
+    const covers =
+      needed.minX >= needed.maxX || needed.minY >= needed.maxY || (cache && containsBounds(cache.bounds, needed));
+    if (!fresh || !covers) {
+      cache = this.drawSceneCache(view, content);
+      if (!cache) return false;
+    }
+    if (!cache) return false;
+    const x = Math.round(cache.px - this.camera.x * zoom * this.dpr);
+    const y = Math.round(cache.py - this.camera.y * zoom * this.dpr);
+    ctx.drawImage(cache.canvas, x, y);
+    this.host.dataset.rendered = String(
+      this.tree.search({ minX: view.minX - pad, minY: view.minY - pad, maxX: view.maxX + pad, maxY: view.maxY + pad })
+        .length,
+    );
+    return true;
+  }
+
+  /** Draws the objects around the view (half a screen of margin, never beyond the content) into the scene cache. */
+  private drawSceneCache(view: Bounds, content: Bounds) {
+    const { zoom } = this.camera;
+    const marginX = (view.maxX - view.minX) / 2;
+    const marginY = (view.maxY - view.minY) / 2;
+    const bleed = 24 / zoom; // shadows and strokes reach a little beyond an item's bounds
+    const area = {
+      minX: Math.max(view.minX - marginX, content.minX - bleed),
+      minY: Math.max(view.minY - marginY, content.minY - bleed),
+      maxX: Math.min(view.maxX + marginX, content.maxX + bleed),
+      maxY: Math.min(view.maxY + marginY, content.maxY + bleed),
+    };
+    const scale = zoom * this.dpr;
+    const px = Math.floor(area.minX * scale);
+    const py = Math.floor(area.minY * scale);
+    const width = Math.ceil(area.maxX * scale) - px;
+    const height = Math.ceil(area.maxY * scale) - py;
+    if (width <= 0 || height <= 0 || width * height > 16_000_000 || width > 8192 || height > 8192) return null;
+    const canvas = this.sceneCache?.canvas ?? document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.setTransform(scale, 0, 0, scale, -px, -py);
+    const bounds = { minX: px / scale, minY: py / scale, maxX: (px + width) / scale, maxY: (py + height) / scale };
+    const items = this.tree
+      .search(bounds)
+      .map((entry) => this.items.get(entry.id))
+      .filter((item): item is DisplayItem => item !== undefined)
+      .sort(comparePaintOrder);
+    const pc = { ctx, zoom, theme: this.theme, text: this.textCache };
+    for (const item of items) paintItem(pc, this.presented(item));
+    this.sceneCache = { canvas, zoom, dpr: this.dpr, version: this.sceneVersion, px, py, bounds };
+    return this.sceneCache;
+  }
+
+  /** Paints every visible object straight onto the screen (used during drag previews, and if no cache fits). */
+  private paintSceneDirectly(ctx: CanvasRenderingContext2D): void {
     const { zoom } = this.camera;
     ctx.setTransform(
       this.dpr * zoom,
@@ -627,7 +749,7 @@ export class CanvasView {
     this.host.dataset.cameraX = camera.x.toFixed(2);
     this.host.dataset.cameraY = camera.y.toFixed(2);
     this.emit(this.cameraListeners);
-    this.invalidate('scene', 'cursors');
+    this.repaint('scene', 'cursors');
   }
 
   private resize(): void {
@@ -641,7 +763,7 @@ export class CanvasView {
     this.gridPattern = null;
     if (!this.hasFittedOnce) this.setCamera(centeredOnOrigin(this.viewport));
     this.fitOnFirstSync();
-    this.invalidate('scene', 'overlay', 'cursors');
+    this.repaint('scene', 'overlay', 'cursors');
   }
 
   private pointerPosition(event: { clientX: number; clientY: number }): Point {

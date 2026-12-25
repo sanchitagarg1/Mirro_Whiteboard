@@ -1,12 +1,14 @@
-import { COOKIE_SESSION_TOKEN } from '@mirro/shared';
+import { COOKIE_SESSION_TOKEN, getObjects } from '@mirro/shared';
 import { type FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { BoardCanvas } from '../canvas/BoardCanvas';
 import { ApiError, api, type Me } from '../lib/api';
 import { navigate } from '../lib/router';
+import { tabStorage } from '../lib/storage';
 import { boardToken, forgetBoardToken, setBoardToken, urlToken } from '../lib/url-token';
 import { updateBoard } from '../lib/workspaces';
 import { mountAccessibleList } from './accessible-list';
 import { BoardSession, type ConnectionState, type Participant } from './board-session';
+import { HistoryPanel } from './HistoryPanel';
 import { JoinView } from './JoinView';
 import { SharePanel } from './SharePanel';
 
@@ -27,7 +29,9 @@ export function BoardPage({ boardId }: { boardId: string }) {
 
   const loadMe = useCallback(async (): Promise<Me | null> => {
     try {
-      return await api<Me>(`/api/boards/${boardId}/me`, { token: tabToken });
+      const result = await api<Me>(`/api/boards/${boardId}/me`, { token: tabToken });
+      tabStorage.set(meKey(boardId), JSON.stringify(result)); // for opening the board offline in this tab
+      return result;
     } catch (error) {
       if (error instanceof ApiError && error.status === 401 && tabToken) {
         forgetBoardToken(boardId);
@@ -56,6 +60,9 @@ export function BoardPage({ boardId }: { boardId: string }) {
             : 'It does not exist, or you do not have access. Ask one of its owners to add you.',
         });
       } else {
+        // Offline (or the server is away): open with what this tab knew, from the copy on this device (section 5).
+        const known = cachedMe(boardId);
+        if (known) return known;
         setProblem({ title: 'Could not reach the server', detail: 'Check your connection and reload the page.' });
       }
       return null;
@@ -138,15 +145,27 @@ function BoardView({
 }) {
   const [session, setSession] = useState<BoardSession | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [history, setHistory] = useState(false);
+  /** For API calls: the tab's own token (guests, eval links), or none so the sign-in cookie is used. */
+  const apiToken = token === COOKIE_SESSION_TOKEN ? null : token;
   const listRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
-    const created = new BoardSession(boardId, token);
+    const created = new BoardSession(boardId, token, me.user.id);
     setSession(created);
     return () => created.destroy();
-  }, [boardId, token]);
+  }, [boardId, token, me.user.id]);
 
-  useEffect(() => session?.onAccessChange(onAccessChange), [session, onAccessChange]);
+  const snapshot = useSyncExternalStore(session?.subscribe ?? noSubscription, session?.getSnapshot ?? noSnapshot);
+  // With changes the server refused (edit access lost while offline), the page waits for the person to download or
+  // let go of them before it moves on; nothing made offline disappears silently.
+  useEffect(
+    () =>
+      session?.onAccessChange((change) => {
+        if (!session.getSnapshot().rejected) onAccessChange(change);
+      }),
+    [session, onAccessChange],
+  );
 
   useEffect(() => {
     if (!session || !listRef.current) return;
@@ -176,6 +195,9 @@ function BoardView({
         </span>
         {!me.canEdit && <span className="badge">Read-only</span>}
         {session && <Participants session={session} />}
+        <button type="button" className="button compact" onClick={() => setHistory(true)}>
+          History
+        </button>
         {me.canManage && !me.board?.isEval && (
           <button type="button" className="button primary compact" onClick={() => setSharing(true)}>
             Share
@@ -190,6 +212,20 @@ function BoardView({
 
       <ul ref={listRef} className="visually-hidden" aria-label="Objects on this board" data-testid="board-objects" />
       {sharing && <SharePanel boardId={boardId} onClose={() => setSharing(false)} />}
+      {history && (
+        <HistoryPanel boardId={boardId} token={apiToken} canEdit={me.canEdit} onClose={() => setHistory(false)} />
+      )}
+      {session && snapshot?.rejected && (
+        <RefusedChanges
+          kind={snapshot.rejected}
+          count={snapshot.pending}
+          onDownload={() => downloadUnsaved(boardId, session)}
+          onDiscard={async () => {
+            await session.discardDeviceCopy();
+            onAccessChange('closed'); // re-check the role and start fresh from the server's board
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -267,11 +303,79 @@ export function RenameInput({
   );
 }
 
+const meKey = (boardId: string) => `mirro.board-me.${boardId}`;
+
+/** What this tab last knew about its access to the board, for opening it while offline. */
+function cachedMe(boardId: string): Me | null {
+  try {
+    const stored = tabStorage.get(meKey(boardId));
+    return stored ? (JSON.parse(stored) as Me) : null;
+  } catch {
+    return null;
+  }
+}
+
+const noSubscription = () => () => undefined;
+const noSnapshot = () => null;
+
+/** The board as this device has it (including the refused changes), as a JSON file the person can keep. */
+function downloadUnsaved(boardId: string, session: BoardSession): void {
+  const content = JSON.stringify(
+    {
+      board: boardId,
+      exportedAt: new Date().toISOString(),
+      note: 'The board as it was on this device, including changes made offline that the server did not accept.',
+      objects: getObjects(session.doc),
+    },
+    null,
+    2,
+  );
+  const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `mirro-board-${boardId}-unsaved.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+function RefusedChanges({
+  kind,
+  count,
+  onDownload,
+  onDiscard,
+}: {
+  kind: 'read-only' | 'no-access';
+  count: number;
+  onDownload: () => void;
+  onDiscard: () => void;
+}) {
+  const changes = `${count} change${count === 1 ? '' : 's'}`;
+  return (
+    <div className="refused-banner" role="alert">
+      <p>
+        <strong>
+          {kind === 'read-only' ? 'You can no longer edit this board.' : 'You no longer have access to this board.'}
+        </strong>{' '}
+        The {changes} you made offline could not be saved. Download them to keep a copy.
+      </p>
+      <div className="button-row">
+        <button type="button" className="button primary" onClick={onDownload}>
+          Download my changes
+        </button>
+        <button type="button" className="button" onClick={onDiscard}>
+          {kind === 'read-only' ? 'Discard them and continue' : 'Discard them'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 const STATE_LABEL: Record<ConnectionState, string> = {
   connecting: 'Connecting…',
   live: 'Live',
   reconnecting: 'Reconnecting…',
   offline: 'Offline',
+  synced: 'Synced',
   refused: 'Access refused',
 };
 
@@ -283,8 +387,11 @@ function ConnectionBadge({ session }: { session: BoardSession }) {
       role="status"
       data-state={snapshot.state}
       data-unsynced={snapshot.unsynced}
+      data-pending={snapshot.pending}
     >
-      {STATE_LABEL[snapshot.state]}
+      {snapshot.state === 'offline' && snapshot.pending > 0
+        ? `Offline · ${snapshot.pending} change${snapshot.pending === 1 ? '' : 's'} saved on this device`
+        : STATE_LABEL[snapshot.state]}
     </span>
   );
 }
