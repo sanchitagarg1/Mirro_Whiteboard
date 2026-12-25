@@ -419,6 +419,10 @@ export function createSyncServer({
     },
     /** Compacts a board now (normally triggered by row count and by the last person leaving). */
     compact,
+    /** Sends a message to everyone with the board open (AI job progress, section 6). Nobody connected: nothing to do. */
+    broadcast(boardId: string, message: unknown): void {
+      hocuspocus.documents.get(boardId)?.broadcastStateless(JSON.stringify(message));
+    },
     /** Saves a version of the board as it is now (named by a person, or before an AI edit or a restore). */
     async saveVersion(
       boardId: string,

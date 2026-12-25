@@ -1,5 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import {
+  AiWorkerStatus,
+  aiInternalRoutes,
+  aiRoutes,
   authRoutes,
   boardAdminRoutes,
   boardRoutes,
@@ -79,7 +82,13 @@ export function buildApp({ config, logger, database, state, sync }: AppDeps) {
     return reply.code(500).send({ error: 'internal', message: 'internal error' });
   });
 
-  registerInternalRoutes(app, config.internalSecret);
+  // What the server last heard from the AI worker (its provider, whether it is running), for the AI panel.
+  const aiStatus = new AiWorkerStatus();
+  registerInternalRoutes(
+    app,
+    config.internalSecret,
+    sync ? [(internal) => aiInternalRoutes(internal, { database, sync, status: aiStatus })] : [],
+  );
   registerRequestGuards(app, {
     trustProxy: config.trustProxy,
     allowedOrigins: config.allowedOrigins,
@@ -94,6 +103,7 @@ export function buildApp({ config, logger, database, state, sync }: AppDeps) {
     app.register(boardAdminRoutes, { database, sync });
     app.register(shareLinkRoutes, { database, sync, limits: config.rateLimits });
     app.register(versionRoutes, { database, sync });
+    app.register(aiRoutes, { database, sync, status: aiStatus });
   }
 
   const sockets = attachWebSockets(app.server, {

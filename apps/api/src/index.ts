@@ -1,4 +1,5 @@
-// @mirro/api: HTTP API. The section 1 eval and object routes (P1), accounts (P3). Workspaces, comments and AI jobs follow.
+// @mirro/api: HTTP API. The section 1 eval and object routes (P1), accounts and workspaces (P3), AI jobs (P5).
+export { AI_LEASE_MS, type AiRoutesOptions, AiWorkerStatus, aiInternalRoutes, aiRoutes } from './ai-routes';
 export { type AuthRoutesOptions, authRoutes } from './auth-routes';
 export { authenticateBoard } from './board-access';
 export { type BoardAdminRoutesOptions, boardAdminRoutes } from './board-admin-routes';

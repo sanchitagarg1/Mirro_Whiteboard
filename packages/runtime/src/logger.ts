@@ -39,6 +39,8 @@ export function loggerOptions(config: Pick<LoggerSettings, 'logLevel'>, name: st
         'headers.cookie',
         '*.token',
         '*.password',
+        '*.apiKey',
+        'headers["x-goog-api-key"]',
       ],
       censor: (value, path) =>
         path[path.length - 1] === 'url' && typeof value === 'string' ? redactUrl(value) : REDACTED,

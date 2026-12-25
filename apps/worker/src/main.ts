@@ -1,9 +1,14 @@
+import { randomBytes } from 'node:crypto';
+import os from 'node:os';
 import { createLogger, createShutdown, loadDotEnv } from '@mirro/runtime';
+import { createAiProvider } from './ai/providers';
 import { loadWorkerConfig, WorkerConfigError } from './config';
 import { createHeartbeat } from './heartbeat';
+import { createInternalClient } from './internal-client';
+import { createJobRunner } from './jobs';
 
 // The worker is its own process (section 3). It never opens the database; everything goes through the server's
-// internal HTTP API. P0: a heartbeat. P5: claiming AI jobs, heartbeating their leases, submitting results.
+// internal HTTP API: a connectivity heartbeat (P0), and AI jobs: claim, heartbeat the lease, submit the result (P5).
 
 loadDotEnv();
 
@@ -35,8 +40,30 @@ const heartbeat = createHeartbeat({
   logger,
 });
 
-const shutdown = createShutdown({ logger, steps: [{ name: 'stop heartbeat', run: () => heartbeat.stop() }] });
+const ai = createAiProvider(config.ai, { logger });
+const runner = createJobRunner({
+  client: createInternalClient({ serverUrl: config.serverUrl, internalSecret: config.internalSecret }),
+  provider: ai.provider,
+  workerId: `${os.hostname()}-${process.pid}-${randomBytes(3).toString('hex')}`,
+  logger,
+  pollMs: config.ai.pollMs,
+});
+
+const shutdown = createShutdown({
+  logger,
+  steps: [
+    { name: 'stop AI jobs (hand a running one back)', run: () => runner.stop() },
+    { name: 'stop heartbeat', run: () => heartbeat.stop() },
+  ],
+});
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void shutdown(signal));
 
-logger.info({ serverUrl: config.serverUrl, heartbeatMs: config.heartbeatMs }, 'Mirro worker started');
+logger.info(
+  { serverUrl: config.serverUrl, heartbeatMs: config.heartbeatMs, ai: ai.description },
+  'Mirro worker started',
+);
+if (ai.chain[0] === 'demo') {
+  logger.info('AI: no API key set, so the built-in demo provider answers (labelled "Demo AI, no key set" on boards)');
+}
 heartbeat.start();
+runner.start();

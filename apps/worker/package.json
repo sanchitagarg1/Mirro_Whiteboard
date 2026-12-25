@@ -4,12 +4,18 @@
   "private": true,
   "description": "Async AI worker: claims jobs and submits results over internal HTTP, never opens the database",
   "type": "module",
+  "exports": {
+    "./ai": "./src/ai/index.ts",
+    "./jobs": "./src/jobs.ts",
+    "./internal-client": "./src/internal-client.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "node ../../scripts/build-node.mjs"
   },
   "dependencies": {
     "@mirro/runtime": "*",
+    "@mirro/shared": "*",
     "zod": "^4.6.7"
   }
 }

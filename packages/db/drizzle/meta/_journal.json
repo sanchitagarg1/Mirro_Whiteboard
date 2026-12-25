@@ -43,6 +43,13 @@
       "when": 1798177765830,
       "tag": "0005_versions",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798181345937,
+      "tag": "0006_ai_jobs",
+      "breakpoints": true
     }
   ]
 }

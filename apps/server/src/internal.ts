@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
 import type { MirroFastify } from './fastify-types';
 
 /**
@@ -6,9 +7,14 @@ import type { MirroFastify } from './fastify-types';
  * process may open a PGlite folder), so in P5 it claims AI jobs, reports progress and submits results through these
  * routes. Every request must carry `Authorization: Bearer <INTERNAL_SECRET>`.
  *
- * P0 has one route, `/internal/ping`, which the worker calls to prove the channel and the secret work.
+ * `/internal/ping` proves the channel and the secret work (P0). Other parts add their routes through `routes`, which
+ * run inside the same secret check (the AI job routes, P5).
  */
-export function registerInternalRoutes(app: MirroFastify, internalSecret: string | undefined): void {
+export function registerInternalRoutes(
+  app: MirroFastify,
+  internalSecret: string | undefined,
+  routes: ReadonlyArray<(internal: FastifyInstance) => Promise<void>> = [],
+): void {
   app.register(async (internal) => {
     internal.addHook('onRequest', async (request, reply) => {
       if (internalSecret === undefined) {
@@ -21,6 +27,7 @@ export function registerInternalRoutes(app: MirroFastify, internalSecret: string
     });
 
     internal.get('/internal/ping', { logLevel: 'warn' }, async () => ({ status: 'ok' }));
+    for (const register of routes) await internal.register(register);
   });
 }
 

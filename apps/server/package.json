@@ -21,6 +21,7 @@
   },
   "devDependencies": {
     "@hocuspocus/provider": "^4.11.0",
+    "@mirro/worker": "*",
     "@types/ws": "^8.18.2",
     "tsx": "^4.23.16",
     "yjs": "^13.6.33"

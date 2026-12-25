@@ -1,10 +1,11 @@
-import { ROLES, SHARE_LINK_ROLES, WORKSPACE_ACCESS, WORKSPACE_ROLES } from '@mirro/shared';
+import { AI_JOB_KINDS, AI_JOB_STATES, ROLES, SHARE_LINK_ROLES, WORKSPACE_ACCESS, WORKSPACE_ROLES } from '@mirro/shared';
 import {
   bigint,
   boolean,
   customType,
   index,
   integer,
+  jsonb,
   pgTable,
   primaryKey,
   text,
@@ -200,4 +201,37 @@ export const boardVersions = pgTable(
     createdAt: createdAt(),
   },
   (table) => [index('board_versions_board_id_created_at_idx').on(table.boardId, table.createdAt)],
+);
+
+/**
+ * AI jobs (section 6). Created by the API, claimed by the worker through the internal API (`FOR UPDATE SKIP LOCKED`,
+ * so two workers never take the same job), kept alive with a lease and heartbeats (a job whose worker died is taken
+ * again once its lease runs out), and finished by the server applying the result. The job id is also the id of the
+ * batch it applies, so a retry can never apply twice.
+ */
+export const aiJobs = pgTable(
+  'ai_jobs',
+  {
+    id: text('id').primaryKey(),
+    boardId: text('board_id')
+      .notNull()
+      .references(() => boards.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: AI_JOB_KINDS }).notNull(),
+    state: text('state', { enum: AI_JOB_STATES }).notNull().default('queued'),
+    input: jsonb('input').notNull(),
+    requestedBy: text('requested_by').references(() => users.id, { onDelete: 'set null' }),
+    requestedByName: text('requested_by_name'),
+    provider: text('provider'),
+    error: text('error'),
+    outcome: text('outcome'),
+    attempts: integer('attempts').notNull().default(0),
+    leaseOwner: text('lease_owner'),
+    leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('ai_jobs_state_created_at_idx').on(table.state, table.createdAt),
+    index('ai_jobs_board_id_created_at_idx').on(table.boardId, table.createdAt),
+  ],
 );

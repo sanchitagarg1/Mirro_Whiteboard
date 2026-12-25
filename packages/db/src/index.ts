@@ -1,5 +1,6 @@
 export * from './access';
 export * from './accounts';
+export * from './ai-jobs';
 export * from './board-storage';
 export * from './client';
 export { DatabaseLockedError } from './directory-lock';
