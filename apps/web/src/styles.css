@@ -1127,3 +1127,72 @@ ul.here-now {
   font-size: 0.85rem;
   white-space: nowrap;
 }
+
+/* AI diagram and summary (step 28) */
+.ai-tabs {
+  display: flex;
+  gap: 0.35rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ai-tabs .button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ai-field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.ai-field textarea {
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
+.ai-summary {
+  display: grid;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+}
+
+.ai-summary h4 {
+  margin: 0.25rem 0 0;
+  font-size: 0.85rem;
+}
+
+.ai-summary ul {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.ai-sources {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.ai-source {
+  padding: 0 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.ai-source:disabled {
+  color: var(--muted);
+  cursor: default;
+}

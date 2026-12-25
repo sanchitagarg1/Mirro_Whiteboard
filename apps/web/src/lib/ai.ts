@@ -1,16 +1,12 @@
-import type { AiJobInfo, AiJobState, AiProviderName, AiWorkerInfo } from '@mirro/shared';
+import type { AiJobInfo, AiJobState, AiProviderName, AiWorkerInfo, CreateAiJob } from '@mirro/shared';
 import { api } from './api';
 
 /** The AI jobs API (section 6). `token`: the tab's own token (guests, eval links), or null for the sign-in. */
 export const listAiJobs = (boardId: string, token: string | null) =>
   api<{ jobs: AiJobInfo[]; worker: AiWorkerInfo }>(`/api/boards/${boardId}/ai/jobs`, { token });
 
-export const startCluster = (boardId: string, token: string | null, stickyIds: string[]) =>
-  api<{ job: AiJobInfo }>(`/api/boards/${boardId}/ai/jobs`, {
-    method: 'POST',
-    token,
-    body: { kind: 'cluster', input: { stickyIds } },
-  });
+export const startAiJob = (boardId: string, token: string | null, request: CreateAiJob) =>
+  api<{ job: AiJobInfo }>(`/api/boards/${boardId}/ai/jobs`, { method: 'POST', token, body: request });
 
 export const cancelAiJob = (boardId: string, token: string | null, jobId: string) =>
   api<{ job: AiJobInfo }>(`/api/boards/${boardId}/ai/jobs/${jobId}/cancel`, { method: 'POST', token });
@@ -41,4 +37,15 @@ export function providerLabel(provider: AiProviderName | null): string | null {
   return null;
 }
 
-export const JOB_KIND_LABELS: Record<AiJobInfo['kind'], string> = { cluster: 'Cluster stickies' };
+export const JOB_KIND_LABELS: Record<AiJobInfo['kind'], string> = {
+  cluster: 'Cluster stickies',
+  diagram: 'Draw a diagram',
+  summary: 'Summarize',
+};
+
+/** How a finished job is named in a sentence ("Your AI diagram is done"). */
+export const JOB_KIND_NOUNS: Record<AiJobInfo['kind'], string> = {
+  cluster: 'clustering',
+  diagram: 'diagram',
+  summary: 'summary',
+};

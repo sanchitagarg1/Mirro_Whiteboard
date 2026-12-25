@@ -83,8 +83,8 @@ export class TextEditor {
       // Undo from the browser's menu or a phone gesture goes to the board's undo, like Ctrl+Z.
       if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
         event.preventDefault();
-        if (event.inputType === 'historyUndo') this.session.undo.undo();
-        else this.session.undo.redo();
+        if (event.inputType === 'historyUndo') this.session.history.undoStep();
+        else this.session.history.redoStep();
       }
     });
     listen('keydown', (event) => this.onKeyDown(event));
@@ -177,8 +177,8 @@ export class TextEditor {
     if (mod && !event.altKey && (key === 'z' || key === 'y')) {
       event.preventDefault(); // the browser's own textarea undo would fight the shared text
       if (this.composition) return;
-      if (key === 'y' || event.shiftKey) this.session.undo.redo();
-      else this.session.undo.undo();
+      if (key === 'y' || event.shiftKey) this.session.history.redoStep();
+      else this.session.history.undoStep();
     }
   }
 

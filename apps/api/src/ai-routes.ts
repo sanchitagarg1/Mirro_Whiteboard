@@ -20,18 +20,13 @@ import {
   type AiJobMessage,
   type AiProviderName,
   type AiWorkerInfo,
-  aliasFor,
-  applyClusterResult,
-  type ClusterInput,
   can,
-  clusterOutputSchema,
   createAiJobSchema,
-  getObjects,
-  normalizeThemes,
 } from '@mirro/shared';
 import type { SyncServer } from '@mirro/sync';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { AI_OUTPUT_SCHEMAS, aiContext, applyAiResult, prepareAiInput, VERSION_NAMES } from './ai-tasks';
 import { authenticateBoard } from './board-access';
 import { sendError, sendInvalid } from './errors';
 import { RateLimiter } from './rate-limit';
@@ -98,20 +93,12 @@ export async function aiRoutes(app: FastifyInstance, { database, sync, status }:
       reply.header('retry-after', String(hit.retryAfterSeconds));
       return sendError(reply, 'rate_limited', `too many AI requests; try again in ${hit.retryAfterSeconds} seconds`);
     }
-    // Only stickies that exist on this board count (the request may name anything).
-    const stickyIds = await sync.withBoard(access.boardId, {}, (doc) => {
-      const live = new Set(
-        getObjects(doc)
-          .filter((o) => o.type === 'sticky')
-          .map((o) => o.id),
-      );
-      return [...new Set(parsed.data.input.stickyIds)].filter((id) => live.has(id));
-    });
-    if (stickyIds.length < 2) return sendError(reply, 'invalid_input', 'select at least two stickies on this board');
+    const prepared = await sync.withBoard(access.boardId, {}, (doc) => prepareAiInput(parsed.data, doc));
+    if ('error' in prepared) return sendError(reply, 'invalid_input', prepared.error);
     const row = await createAiJob(database.db, {
       boardId: access.boardId,
       kind: parsed.data.kind,
-      input: { stickyIds } satisfies ClusterInput,
+      input: prepared.input,
       requestedBy: access.userId,
       requestedByName: access.name,
     });
@@ -171,8 +158,6 @@ const failSchema = workerSchema.extend({ error: z.string().min(1).max(500) });
 
 /** How long a claimed job stays the worker's without a heartbeat. The worker heartbeats well within it. */
 export const AI_LEASE_MS = 30_000;
-/** Sticky text sent to the model is cut to this length (it is data, and long text adds nothing to a theme). */
-const MAX_STICKY_TEXT = 500;
 
 /**
  * The worker never opens the database (PGlite is single-process): it claims jobs, heartbeats and submits results
@@ -194,25 +179,16 @@ export async function aiInternalRoutes(internal: FastifyInstance, { database, sy
     announce(sync, row);
     // The instance logger: this route logs at warn so idle polling stays quiet, but a claimed job is worth a line.
     internal.log.info({ jobId: row.id, boardId: row.boardId, attempt: row.attempts }, 'AI job claimed');
-    // Reading the board: the stickies' text under the aliases the model sees (s1, s2... by position in the request).
-    const input = row.input as ClusterInput;
-    const stickies = await sync.withBoard(row.boardId, {}, (doc) => {
-      const byId = new Map(getObjects(doc).map((o) => [o.id, o]));
-      return input.stickyIds.flatMap((id, index) => {
-        const object = byId.get(id);
-        return object?.type === 'sticky'
-          ? [{ alias: aliasFor(index), text: object.text.slice(0, MAX_STICKY_TEXT) }]
-          : [];
-      });
-    });
-    if (stickies.length === 0) {
+    // Reading the board: its text under the aliases the model sees (s1, s2... or o1, o2...), never object ids.
+    const context = await sync.withBoard(row.boardId, {}, (doc) => aiContext(row.kind, row.input, doc));
+    if (context === null) {
       announce(
         sync,
-        await updateAiJob(database.db, row.id, { state: 'failed', error: 'the selected stickies are gone' }),
+        await updateAiJob(database.db, row.id, { state: 'failed', error: 'what it was asked about is gone' }),
       );
       return { job: null };
     }
-    return { job: { id: row.id, kind: row.kind, attempts: row.attempts }, context: { stickies } };
+    return { job: { id: row.id, kind: row.kind, attempts: row.attempts }, context };
   });
 
   internal.post<{ Params: { jobId: string } }>(
@@ -263,8 +239,9 @@ export async function aiInternalRoutes(internal: FastifyInstance, { database, sy
       return { ok: false, error };
     };
     // The worker validated this already; the server trusts nothing that crosses a process boundary.
-    const output = clusterOutputSchema.safeParse(parsed.data.output);
-    if (!output.success) return fail('the AI returned something unusable');
+    if (!AI_OUTPUT_SCHEMAS[row.kind].safeParse(parsed.data.output).success) {
+      return fail('the AI returned something unusable');
+    }
     announce(sync, await heartbeatAiJob(database.db, row.id, workerId, AI_LEASE_MS, 'arranging'));
 
     // Checked again when applying: the requester may have lost edit access since asking.
@@ -275,17 +252,24 @@ export async function aiInternalRoutes(internal: FastifyInstance, { database, sy
     if (!applying) return reply.code(409).send({ ok: false }); // cancelled at the last moment
     announce(sync, applying);
     try {
-      await sync.saveVersion(row.boardId, { kind: 'pre-ai', name: 'Before AI cluster', createdBy: row.requestedBy });
-      const themes = normalizeThemes(output.data, (row.input as ClusterInput).stickyIds);
-      const result = await sync.withBoard(row.boardId, {}, (doc) =>
-        applyClusterResult(
-          doc,
-          { batchId: row.id, themes, requestedBy: row.requestedBy, requestedByName: row.requestedByName, provider },
-          { origin: { source: 'ai', batchId: row.id } },
-        ),
-      );
+      await sync.saveVersion(row.boardId, {
+        kind: 'pre-ai',
+        name: VERSION_NAMES[row.kind],
+        createdBy: row.requestedBy,
+      });
+      const applied = await applyAiResult(sync, {
+        jobId: row.id,
+        boardId: row.boardId,
+        kind: row.kind,
+        input: row.input,
+        output: parsed.data.output,
+        provider,
+        requestedBy: row.requestedBy,
+        requestedByName: row.requestedByName,
+      });
+      if ('error' in applied) return fail(applied.error);
       await sync.stored(row.boardId);
-      const outcome = result ? describeCluster(result) : 'already applied';
+      const { outcome } = applied;
       announce(sync, await updateAiJob(database.db, row.id, { state: 'done', outcome, provider }));
       request.log.info({ boardId: row.boardId, jobId: row.id, provider, outcome }, 'AI job applied');
       return { ok: true };
@@ -294,10 +278,4 @@ export async function aiInternalRoutes(internal: FastifyInstance, { database, sy
       return fail('applying the result failed');
     }
   });
-}
-
-function describeCluster({ frames, moved, skipped }: { frames: string[]; moved: number; skipped: number }): string {
-  const themes = `${frames.length} theme${frames.length === 1 ? '' : 's'}`;
-  const stickies = `${moved} ${moved === 1 ? 'sticky' : 'stickies'} arranged`;
-  return `${themes}, ${stickies}${skipped ? `, ${skipped} skipped (deleted meanwhile)` : ''}`;
 }

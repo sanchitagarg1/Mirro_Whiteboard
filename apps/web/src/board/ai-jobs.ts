@@ -1,11 +1,15 @@
 import {
   AI_JOB_MESSAGE,
+  type AiBatch,
   type AiJobInfo,
   type AiJobMessage,
   type AiWorkerInfo,
+  type CreateAiJob,
   FINAL_AI_JOB_STATES,
+  getAiBatch,
+  observeAiBatches,
 } from '@mirro/shared';
-import { cancelAiJob, listAiJobs, retryAiJob, startCluster } from '../lib/ai';
+import { cancelAiJob, listAiJobs, retryAiJob, startAiJob } from '../lib/ai';
 import { friendlyError } from '../lib/errors';
 import type { BoardSession } from './board-session';
 
@@ -15,6 +19,8 @@ export interface AiJobsSnapshot {
   /** Which provider the worker runs, and whether it is running; null until the first answer from the server. */
   worker: AiWorkerInfo | null;
   error: string | null;
+  /** The applied results, from the board itself: undone or not, by whom (live for everyone, and after a reload). */
+  batches: Record<string, AiBatch>;
 }
 
 const isFinal = (job: AiJobInfo) => FINAL_AI_JOB_STATES.includes(job.state);
@@ -27,7 +33,7 @@ const isFinal = (job: AiJobInfo) => FINAL_AI_JOB_STATES.includes(job.state);
  */
 export class AiJobs {
   private readonly byId = new Map<string, AiJobInfo>();
-  private snapshot: AiJobsSnapshot = { jobs: [], worker: null, error: null };
+  private snapshot: AiJobsSnapshot = { jobs: [], worker: null, error: null, batches: {} };
   private readonly listeners = new Set<() => void>();
   private readonly finishedListeners = new Set<(job: AiJobInfo) => void>();
   /** Jobs started from this tab: when one finishes, this tab shows its result. */
@@ -41,6 +47,8 @@ export class AiJobs {
     private readonly token: string | null,
   ) {
     this.unsubscribe.push(session.onMessage((message) => this.onMessage(message)));
+    this.unsubscribe.push(observeAiBatches(session.doc, () => this.readBatches()));
+    this.readBatches();
     this.unsubscribe.push(
       session.subscribe(() => {
         const live = session.getSnapshot().state === 'live';
@@ -79,8 +87,9 @@ export class AiJobs {
     }
   }
 
-  async cluster(stickyIds: string[]): Promise<AiJobInfo> {
-    const { job } = await startCluster(this.session.boardId, this.token, stickyIds);
+  /** Starts any AI job (cluster, diagram, summary); this tab then shows its result when it is done. */
+  async start(request: CreateAiJob): Promise<AiJobInfo> {
+    const { job } = await startAiJob(this.session.boardId, this.token, request);
     this.startedHere.add(job.id);
     this.upsert(job, true);
     return job;
@@ -100,6 +109,16 @@ export class AiJobs {
     for (const stop of this.unsubscribe) stop();
   }
 
+  /** The batch record of each job we know, read again whenever any batch changes. */
+  private readBatches(): void {
+    const batches: Record<string, AiBatch> = {};
+    for (const id of new Set([...this.byId.keys(), ...Object.keys(this.snapshot.batches)])) {
+      const batch = getAiBatch(this.session.doc, id);
+      if (batch) batches[id] = batch;
+    }
+    this.update({ batches });
+  }
+
   private onMessage(message: unknown): void {
     if ((message as AiJobMessage | undefined)?.type !== AI_JOB_MESSAGE) return;
     const { job } = message as AiJobMessage;
@@ -113,6 +132,7 @@ export class AiJobs {
     this.byId.set(job.id, job);
     const jobs = [...this.byId.values()].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     this.update({ jobs });
+    if (isFinal(job)) this.readBatches();
     if (live && isFinal(job) && (!known || !isFinal(known))) {
       for (const listener of this.finishedListeners) listener(job);
     }

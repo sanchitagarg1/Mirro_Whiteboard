@@ -1,11 +1,15 @@
 import type { z } from 'zod';
-import type { StickyForModel, ThemeForMerge } from './prompts';
+import { demoDiagram } from './demo-diagram';
+import { demoSummary } from './demo-summary';
+import type { ObjectForModel, StickyForModel, ThemeForMerge } from './prompts';
 import type { AiProvider, Generated, Prompt } from './provider';
 
 /** What the demo provider is asked to do: the same request as the prompt, as data. */
 export type DemoTask =
   | { kind: 'cluster'; stickies: StickyForModel[] }
-  | { kind: 'merge-themes'; themes: ThemeForMerge[] };
+  | { kind: 'merge-themes'; themes: ThemeForMerge[] }
+  | { kind: 'diagram'; prompt: string }
+  | { kind: 'summary'; objects: ObjectForModel[] };
 
 /**
  * The built-in provider (section 6), used only when no API key is set, so every AI flow can be tried locally and in
@@ -17,7 +21,7 @@ export function demoProvider(): AiProvider {
     name: 'demo',
     model: 'built-in',
     async generate<T>(schema: z.ZodType<T>, prompt: Prompt): Promise<Generated<T>> {
-      const value = prompt.task.kind === 'cluster' ? demoCluster(prompt.task.stickies) : demoMerge(prompt.task.themes);
+      const value = answer(prompt.task);
       return { value: schema.parse(value), provider: 'demo', model: 'built-in' };
     },
   };
@@ -72,7 +76,7 @@ const STOP_WORDS = new Set(
   did get let put say she too use that with have this will your from they want been more when were what them than
   then into just like some time very also only over such make most must even much need should would could there
   their about which these those after other because while where again being both each few many same here why yes
-  does done ever every still upon onto off per via etc lot lots really thing things maybe`.split(/\s+/),
+  does done ever every still upon onto off per via etc lot lots really thing things maybe before`.split(/\s+/),
 );
 
 /** The words of a note that can name a theme: three letters or more, not filler, plurals folded ("users" = "user"). */
@@ -87,3 +91,17 @@ export function keywords(text: string): Set<string> {
 }
 
 const capitalise = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+
+/** The demo's answer for each kind of request. */
+function answer(task: DemoTask): unknown {
+  switch (task.kind) {
+    case 'cluster':
+      return demoCluster(task.stickies);
+    case 'merge-themes':
+      return demoMerge(task.themes);
+    case 'diagram':
+      return demoDiagram(task.prompt);
+    case 'summary':
+      return demoSummary(task.objects);
+  }
+}

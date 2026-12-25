@@ -203,11 +203,11 @@ export class BoardEditor implements InputHandler {
   }
 
   undo(): void {
-    if (this.canEdit) this.session.undo.undo();
+    if (this.canEdit) this.session.history.undoStep();
   }
 
   redo(): void {
-    if (this.canEdit) this.session.undo.redo();
+    if (this.canEdit) this.session.history.redoStep();
   }
 
   duplicate(): void {

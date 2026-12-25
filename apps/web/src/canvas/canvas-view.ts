@@ -217,6 +217,12 @@ export class CanvasView {
     this.setCamera(bounds ? fitBounds(bounds, this.viewport) : centeredOnOrigin(this.viewport));
   }
 
+  /** The part of the board in view, in board coordinates (where an AI diagram or summary should land). */
+  visibleWorld(): { x: number; y: number; w: number; h: number } {
+    const { minX, minY, maxX, maxY } = visibleBounds(this.camera, this.viewport);
+    return { x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) };
+  }
+
   /**
    * Shows an area of the board (an AI result), zooming out as needed but never in past 100%. `covered`: pixels on
    * the right or at the bottom of the canvas hidden by a panel, so the area lands in the part people can see.

@@ -2,6 +2,7 @@ import { HocuspocusProvider, WebSocketStatus } from '@hocuspocus/provider';
 import { ACCESS_CLOSE_REASONS, createUndoManager, type PresenceUser, WS_PATHS } from '@mirro/shared';
 import { IndexeddbPersistence } from 'y-indexeddb';
 import * as Y from 'yjs';
+import { BoardHistory } from '../editor/history';
 import { webSocketUrl } from '../lib/server-url';
 
 /**
@@ -49,6 +50,8 @@ export class BoardSession {
    */
   readonly localOrigin = Object.freeze({ source: 'local-user' as const });
   readonly undo = createUndoManager(this.doc, this.localOrigin);
+  /** Ctrl+Z and Ctrl+Shift+Z: this person's own steps and the AI batches they asked for, in one order (section 6). */
+  readonly history = new BoardHistory(this.doc, this.undo);
   /** The copy on this device; null where IndexedDB is unavailable (then the board simply works online only). */
   private readonly local: IndexeddbPersistence | null;
   private snapshot: SessionSnapshot = {
@@ -185,6 +188,7 @@ export class BoardSession {
     window.removeEventListener('offline', this.onNetworkChange);
     this.undo.off('stack-item-added', this.countLocalChange);
     this.provider.awareness?.off('change', this.onAwarenessChange);
+    this.history.destroy();
     this.undo.destroy();
     this.provider.destroy();
     void this.local?.destroy(); // closes the database; the copy stays for next time

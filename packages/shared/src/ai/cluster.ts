@@ -98,6 +98,7 @@ export function applyClusterResult(
     const startY = bounds ? bounds.minY : 0;
 
     const frames: string[] = [];
+    const createdText: Record<string, string> = {};
     const changes: AiBatchChange[] = [];
     let x = startX;
     let y = startY;
@@ -120,6 +121,7 @@ export function applyClusterResult(
         { origin, createdBy: null, id: `${batchId}-f${index + 1}` },
       );
       frames.push(frameId);
+      createdText[frameId] = theme.label;
       theme.stickies.forEach((sticky, i) => {
         const map = objectMap(doc, sticky.id) as Y.Map<unknown>;
         const next = {
@@ -144,6 +146,7 @@ export function applyClusterResult(
       requestedByName,
       provider,
       created: frames,
+      createdText,
       changes,
       summary: `${live.length} theme${live.length === 1 ? '' : 's'}, ${live.reduce((n, t) => n + t.stickies.length, 0)} stickies arranged`,
     });

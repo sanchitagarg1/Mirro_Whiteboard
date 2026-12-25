@@ -1,13 +1,12 @@
 import type { Logger } from '@mirro/runtime';
 import type { AiJobKind } from '@mirro/shared';
-import { clusterStickies } from './ai/cluster';
-import type { StickyForModel } from './ai/prompts';
 import { type AiProvider, AiUnavailableError, sleep as realSleep, type SleepFn } from './ai/provider';
+import { type JobContext, runAiTask } from './ai/tasks';
 import type { InternalClient, InternalResponse } from './internal-client';
 
 interface ClaimedJob {
   job: { id: string; kind: AiJobKind; attempts: number };
-  context: { stickies: StickyForModel[] };
+  context: JobContext;
 }
 
 /** Why a running job stopped early: someone pressed Cancel, or this worker is shutting down. */
@@ -86,12 +85,12 @@ export function createJobRunner({
       return beating;
     };
 
-    log.info({ attempt: job.attempts, stickies: context.stickies.length }, 'AI job started');
+    log.info({ attempt: job.attempts }, 'AI job started');
     await beat();
     const timer = setInterval(() => void beat(), heartbeatMs);
     try {
       controller.signal.throwIfAborted();
-      const { output, provider: used } = await clusterStickies(context.stickies, provider, {
+      const { output, provider: used } = await runAiTask(job.kind, context, provider, {
         signal: controller.signal,
         batchSize,
       });

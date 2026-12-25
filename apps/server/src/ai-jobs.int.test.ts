@@ -6,7 +6,7 @@ import path from 'node:path';
 import { HocuspocusProvider } from '@hocuspocus/provider';
 import { aiJobs, claimAiJob, type Database, getAiJob, openDatabase, setBoardMember } from '@mirro/db';
 import { createLogger, type Logger } from '@mirro/runtime';
-import { AI_JOB_MESSAGE, type AiJobInfo, type AiJobState, getAiBatch, WS_PATHS } from '@mirro/shared';
+import { AI_JOB_MESSAGE, type AiJobInfo, type AiJobState, getAiBatch, getObjects, WS_PATHS } from '@mirro/shared';
 import { createSyncServer, type SyncServer } from '@mirro/sync';
 import { type AiProvider, demoProvider, ProviderError, providerChain } from '@mirro/worker/ai';
 import { createInternalClient } from '@mirro/worker/internal-client';
@@ -373,5 +373,103 @@ describe('AI jobs', () => {
     expect((await call(session.editor_token, 'POST', `${board}/ai/jobs/${job.id}/retry`)).status).toBe(202);
     expect(await runner().runOnce()).toBe(true);
     expect((await jobOf(session, job.id)).state).toBe('done');
+  });
+});
+
+describe('AI diagrams and summaries (section 6 (b) and (c))', () => {
+  const view = { x: 0, y: 0, w: 1200, h: 800 };
+  const start = (session: Session, body: unknown) =>
+    call(session.editor_token, 'POST', `/api/boards/${session.board_id}/ai/jobs`, body);
+  const board = (session: Session) => sync.withBoard(session.board_id, {}, (doc) => getObjects(doc));
+
+  it('"draw the architecture of a URL shortener": laid out with ELK into shapes, frames and bound connectors, in free space', async () => {
+    const { session } = await boardWithNotes();
+    const before = await board(session);
+    const created = await start(session, {
+      kind: 'diagram',
+      input: { prompt: 'Draw the architecture of a URL shortener', viewport: view },
+    });
+    expect(created.status).toBe(202);
+    expect(await runner().runOnce()).toBe(true);
+    const job = await jobOf(session, created.body.job.id);
+    expect(job).toMatchObject({ state: 'done', provider: 'demo', outcome: '10 boxes, 10 connections, 3 groups' });
+
+    const added = (await board(session)).filter((o) => o.id.startsWith(`${job.id}-`));
+    const ids = new Set(added.map((o) => o.id));
+    expect(added.filter((o) => o.type === 'frame').map((o) => o.text)).toEqual(['Serving', 'Storage', 'Analytics']);
+    expect(added.filter((o) => o.type === 'rect' || o.type === 'ellipse')).toHaveLength(10);
+    const connectors = added.filter((o) => o.type === 'connector');
+    expect(connectors).toHaveLength(10);
+    for (const connector of connectors) {
+      expect(ids.has(connector.from ?? '')).toBe(true); // bound to the diagram's own boxes: nothing dangles
+      expect(ids.has(connector.to ?? '')).toBe(true);
+    }
+    // Boxes inside their group's frame, and nothing on top of the notes that were already there.
+    const frames = new Map(added.filter((o) => o.type === 'frame').map((o) => [o.id, o]));
+    for (const box of added.filter((o) => o.parentId)) {
+      const frame = frames.get(box.parentId ?? '');
+      expect(frame).toBeDefined();
+      expect(box.x).toBeGreaterThanOrEqual(frame?.x ?? 0);
+      expect(box.x + box.w).toBeLessThanOrEqual((frame?.x ?? 0) + (frame?.w ?? 0));
+    }
+    for (const box of added.filter((o) => o.type !== 'connector')) {
+      for (const note of before) {
+        const apart =
+          box.x >= note.x + note.w || note.x >= box.x + box.w || box.y >= note.y + note.h || note.y >= box.y + box.h;
+        expect(apart).toBe(true);
+      }
+    }
+  });
+
+  it('a summary lands as a frame of text and action-item stickies; owners are never invented; sources are kept', async () => {
+    const session: Session = (await call(null, 'POST', '/api/eval/session')).body;
+    const notes = [
+      'Decided: launch on Monday',
+      'Who owns the migration?',
+      'Priya will update the docs by Friday',
+      'Fix the login bug',
+    ];
+    const ids: string[] = [];
+    for (const [i, text] of notes.entries()) {
+      const object = await call(session.editor_token, 'POST', `/api/boards/${session.board_id}/objects`, {
+        type: 'sticky',
+        x: i * 200,
+        y: 0,
+        w: 160,
+        h: 120,
+        text,
+      });
+      ids.push(object.body.id);
+    }
+    const created = await start(session, { kind: 'summary', input: { viewport: view } });
+    expect(created.status).toBe(202);
+    expect(await runner().runOnce()).toBe(true);
+    const job = await jobOf(session, created.body.job.id);
+    expect(job).toMatchObject({ state: 'done', outcome: '2 points, 2 action items' });
+
+    const objects = await board(session);
+    expect(objects.find((o) => o.id === `${job.id}-frame`)).toMatchObject({ type: 'frame', text: 'Summary' });
+    expect(objects.find((o) => o.id === `${job.id}-text`)?.text).toContain('Decisions\n• Decided: launch on Monday');
+    const stickies = objects.filter((o) => o.parentId === `${job.id}-frame` && o.type === 'sticky').map((o) => o.text);
+    expect(stickies).toEqual([
+      'Priya will update the docs by Friday\nOwner: Priya\nDue: Friday',
+      'Fix the login bug\nOwner: Unassigned',
+    ]);
+    const batch = await sync.withBoard(session.board_id, {}, (doc) => getAiBatch(doc, job.id));
+    const result = batch?.result as {
+      decisions: Array<{ sources: string[] }>;
+      actionItems: Array<{ sources: string[] }>;
+    };
+    expect(result.decisions[0]?.sources).toEqual([ids[0]]); // the note's real id
+    expect(result.actionItems.map((item) => item.sources)).toEqual([[ids[2]], [ids[3]]]);
+  });
+
+  it('refuses a diagram without a description, and a summary of an empty board', async () => {
+    const session: Session = (await call(null, 'POST', '/api/eval/session')).body;
+    expect((await start(session, { kind: 'diagram', input: { prompt: 'x', viewport: view } })).status).toBe(400);
+    expect((await start(session, { kind: 'diagram', input: { prompt: 'a web app' } })).status).toBe(400);
+    const empty = await start(session, { kind: 'summary', input: { viewport: view } });
+    expect(empty.status).toBe(400);
+    expect(empty.body.message).toBe('there is nothing written to summarise');
   });
 });

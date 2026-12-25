@@ -137,17 +137,11 @@ function Icon({ children }: { children: ReactNode }) {
   );
 }
 
+/** Undo and redo follow this person's whole history: their own steps and the AI batches they asked for. */
 function useUndoState(session: BoardSession) {
-  const undo = session.undo;
-  const subscribe = (notify: () => void) => {
-    const events = ['stack-item-added', 'stack-item-popped', 'stack-cleared'] as const;
-    for (const event of events) undo.on(event, notify);
-    return () => {
-      for (const event of events) undo.off(event, notify);
-    };
-  };
-  const canUndo = useSyncExternalStore(subscribe, () => undo.canUndo());
-  const canRedo = useSyncExternalStore(subscribe, () => undo.canRedo());
+  const { history } = session;
+  const canUndo = useSyncExternalStore(history.subscribe, history.canUndo);
+  const canRedo = useSyncExternalStore(history.subscribe, history.canRedo);
   return { canUndo, canRedo };
 }
 

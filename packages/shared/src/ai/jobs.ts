@@ -4,7 +4,7 @@ import { z } from 'zod';
  * AI jobs (section 6). A job is created by the API, claimed and run by the worker (which calls the model), and its
  * result is applied by the server as one edit. The job id is also the batch id, so a retry can never apply twice.
  */
-export const AI_JOB_KINDS = ['cluster'] as const;
+export const AI_JOB_KINDS = ['cluster', 'diagram', 'summary'] as const;
 export type AiJobKind = (typeof AI_JOB_KINDS)[number];
 
 /** Section 6's states, in order. The last three are final. */
@@ -34,8 +34,37 @@ export const clusterInputSchema = z.strictObject({
 });
 export type ClusterInput = z.infer<typeof clusterInputSchema>;
 
+/**
+ * The part of the board the requester is looking at, in board coordinates: a diagram or a summary lands in the free
+ * space nearest to it (section 6).
+ */
+export const viewportSchema = z.strictObject({
+  x: z.number().finite(),
+  y: z.number().finite(),
+  w: z.number().finite().positive(),
+  h: z.number().finite().positive(),
+});
+export type ViewportBox = z.infer<typeof viewportSchema>;
+
+/** Section 6 (b): "Test with 'draw the architecture of a URL shortener'." */
+export const diagramInputSchema = z.strictObject({
+  prompt: z.string().trim().min(3, 'describe the diagram in a few words').max(1000),
+  viewport: viewportSchema,
+});
+export type DiagramInput = z.infer<typeof diagramInputSchema>;
+
+/** Section 6 (c). Without object ids, the whole board is summarised (the server fills them in). */
+export const summaryInputSchema = z.strictObject({
+  objectIds: z.array(z.string().min(1).max(64)).max(500).optional(),
+  viewport: viewportSchema,
+});
+/** As stored on the job: always the exact objects (their order gives the aliases o1, o2...). */
+export type SummaryInput = { objectIds: string[]; viewport: ViewportBox };
+
 export const createAiJobSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('cluster'), input: clusterInputSchema }),
+  z.strictObject({ kind: z.literal('diagram'), input: diagramInputSchema }),
+  z.strictObject({ kind: z.literal('summary'), input: summaryInputSchema }),
 ]);
 export type CreateAiJob = z.infer<typeof createAiJobSchema>;
 

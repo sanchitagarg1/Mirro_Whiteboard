@@ -1,4 +1,12 @@
-import { type AiJobInfo, COOKIE_SESSION_TOKEN, getAiBatch, getObject, getObjects, unionBounds } from '@mirro/shared';
+import {
+  type AiJobInfo,
+  COOKIE_SESSION_TOKEN,
+  describeKept,
+  getAiBatch,
+  getObject,
+  getObjects,
+  unionBounds,
+} from '@mirro/shared';
 import { type FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { BoardCanvas, type CanvasHandle } from '../canvas/BoardCanvas';
 import { ApiError, api, type Me } from '../lib/api';
@@ -7,7 +15,7 @@ import { navigate } from '../lib/router';
 import { tabStorage } from '../lib/storage';
 import { boardToken, forgetBoardToken, setBoardToken, urlToken } from '../lib/url-token';
 import { updateBoard } from '../lib/workspaces';
-import { AiPanel, AiToast } from './AiPanel';
+import { AiNotice, AiPanel, type AiRequest, AiToast } from './AiPanel';
 import { mountAccessibleList } from './accessible-list';
 import { AiJobs } from './ai-jobs';
 import { BoardSession, type ConnectionState, type Participant } from './board-session';
@@ -153,15 +161,18 @@ function BoardView({
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiJobs, setAiJobs] = useState<AiJobs | null>(null);
   const [canvas, setCanvas] = useState<CanvasHandle | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const clearNotice = useCallback(() => setNotice(null), []);
   /** For API calls: the tab's own token (guests, eval links), or none so the sign-in cookie is used. */
   const apiToken = token === COOKIE_SESSION_TOKEN ? null : token;
   const listRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
     const created = new BoardSession(boardId, token, me.user.id);
+    created.history.identity = { id: me.user.id, name: me.user.name };
     setSession(created);
     return () => created.destroy();
-  }, [boardId, token, me.user.id]);
+  }, [boardId, token, me.user.id, me.user.name]);
 
   useEffect(() => {
     if (!session) return;
@@ -188,23 +199,69 @@ function BoardView({
     [session, canvas],
   );
 
-  // Your own request finished: show its result (it may be outside the view).
+  // Your own request finished: it joins your undo history (Ctrl+Z, section 6) and the view moves to its result.
   useEffect(
     () =>
       aiJobs?.onFinished((job) => {
-        if (job.state === 'done' && aiJobs.wasStartedHere(job.id)) showAiResult(job);
+        if (job.state !== 'done' || !aiJobs.wasStartedHere(job.id)) return;
+        if (session && getAiBatch(session.doc, job.id)) session.history.addAiBatch(job.id);
+        showAiResult(job);
       }),
-    [aiJobs, showAiResult],
+    [aiJobs, session, showAiResult],
   );
 
-  const clusterWithAi = useCallback(
-    (stickyIds: string[]) => {
-      if (!aiJobs) return;
+  // After an AI change is undone or redone from here (button or Ctrl+Z): say what happened, and what was kept.
+  useEffect(
+    () =>
+      session?.history.onAiStep(({ action, report }) => {
+        const kept = describeKept(report);
+        setNotice(`AI change ${action === 'undo' ? 'undone' : 'redone'} for everyone.${kept ? ` ${kept}` : ''}`);
+      }),
+    [session],
+  );
+
+  const undoAiChange = useCallback(
+    (job: AiJobInfo, action: 'undo' | 'redo' = 'undo') => {
+      if (!session) return;
+      const report = action === 'undo' ? session.history.undoAi(job.id) : session.history.redoAi(job.id);
+      if (!report)
+        setNotice(action === 'undo' ? 'That AI change was already undone.' : 'That AI change is already applied.');
+    },
+    [session],
+  );
+
+  /** Starts an AI job; a diagram or summary lands near the part of the board in view (section 6). */
+  const startAi = useCallback(
+    (request: AiRequest) => {
+      if (!aiJobs || !canvas) return;
       setAiOpen(true);
       setAiError(null);
-      aiJobs.cluster(stickyIds).catch((caught: unknown) => setAiError(friendlyError(caught)));
+      const viewport = canvas.view.visibleWorld();
+      const job =
+        request.kind === 'cluster'
+          ? aiJobs.start({ kind: 'cluster', input: { stickyIds: request.stickyIds } })
+          : request.kind === 'diagram'
+            ? aiJobs.start({ kind: 'diagram', input: { prompt: request.prompt, viewport } })
+            : aiJobs.start({
+                kind: 'summary',
+                input: { viewport, ...(request.objectIds ? { objectIds: request.objectIds } : {}) },
+              });
+      job.catch((caught: unknown) => setAiError(friendlyError(caught)));
     },
-    [aiJobs],
+    [aiJobs, canvas],
+  );
+  const clusterWithAi = useCallback((stickyIds: string[]) => startAi({ kind: 'cluster', stickyIds }), [startAi]);
+
+  /** Shows one object (a summary's source, section 6 (c): "Clicking a source zooms to that object"). */
+  const showObject = useCallback(
+    (id: string) => {
+      const object = session && getObject(session.doc, id);
+      if (!object || !canvas) return;
+      const bounds = { minX: object.x, minY: object.y, maxX: object.x + object.w, maxY: object.y + object.h };
+      canvas.view.showBounds(bounds, coveredByAiPanel());
+      canvas.ui.setState({ selection: [id] });
+    },
+    [session, canvas],
   );
 
   const snapshot = useSyncExternalStore(session?.subscribe ?? noSubscription, session?.getSnapshot ?? noSnapshot);
@@ -283,14 +340,24 @@ function BoardView({
             canvas={canvas}
             canEdit={me.canEdit}
             error={aiError}
-            onCluster={clusterWithAi}
+            onStart={startAi}
             onShow={showAiResult}
+            onShowObject={showObject}
+            onUndo={undoAiChange}
             onClose={() => setAiOpen(false)}
           />
         )}
         {aiJobs && (
-          <AiToast jobs={aiJobs} userId={me.user.id} onShow={showAiResult} onOpenPanel={() => setAiOpen(true)} />
+          <AiToast
+            jobs={aiJobs}
+            userId={me.user.id}
+            canEdit={me.canEdit}
+            onShow={showAiResult}
+            onUndo={undoAiChange}
+            onOpenPanel={() => setAiOpen(true)}
+          />
         )}
+        {notice && <AiNotice text={notice} onDone={clearNotice} />}
       </main>
 
       <ul ref={listRef} className="visually-hidden" aria-label="Objects on this board" data-testid="board-objects" />
