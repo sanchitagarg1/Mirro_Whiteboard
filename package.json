@@ -27,6 +27,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:int": "vitest run --config vitest.int.config.ts",
+    "test:permissions": "vitest run --config vitest.int.config.ts apps/server/src/permissions-matrix.int.test.ts --silent=false --reporter=verbose",
     "test:e2e": "playwright test",
     "db:generate": "npm run db:generate -w @mirro/db",
     "secrets:scan": "node scripts/gitleaks.mjs git --redact --verbose --no-banner",
