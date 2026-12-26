@@ -9,6 +9,7 @@ import {
   loadBoardHistory,
   pruneAutoVersions,
   readCookieHeader,
+  recordVisit,
   resolveBoardAccess,
   SESSION_COOKIE,
   saveVersion,
@@ -42,6 +43,8 @@ export interface SyncContext {
   credential?: string;
   /** When this access ends by itself (an expiring share link), checked by a periodic sweep. */
   expiresAt?: Date | null;
+  /** Set on the server's own connections (REST, worker results): not a person on the board. */
+  serverSide?: true;
 }
 
 /** Same shape as the server's WebSocketRoute, declared here so this package does not depend on apps/server. */
@@ -294,12 +297,25 @@ export function createSyncServer({
       }
     },
 
-    async onDisconnect({ documentName, socketId, context, clientsCount }) {
+    async onDisconnect({ documentName, socketId, context, clientsCount, document }) {
       const owners = awarenessOwners.get(documentName);
       if (owners) for (const [clientId, owner] of owners) if (owner === socketId) owners.delete(clientId);
       log.info(
         { boardId: documentName, userId: context?.user?.id, socketId, remaining: clientsCount },
         'sync client left',
+      );
+      // "Catch me up" (section 6, extra): a version of the board as this person leaves it, if it changed since the
+      // last one, then the time they left, so their next visit can show what changed since. Not during shutdown, and
+      // not for the server's own connections: Hocuspocus 4 runs this hook for those too when they close.
+      const userId = context?.user?.id;
+      if (!userId || context.serverSide || closing) return;
+      if (versionActivity.get(documentName)?.changed && document) {
+        await autoVersion(documentName, document).catch((error: unknown) =>
+          log.warn({ err: error, boardId: documentName }, 'automatic version on leaving failed'),
+        );
+      }
+      await recordVisit(database.db, userId, documentName).catch((error: unknown) =>
+        log.warn({ err: error, boardId: documentName }, 'recording a visit failed'),
       );
     },
 
@@ -351,7 +367,7 @@ export function createSyncServer({
      * operations on `connection.document`, then await `stored(boardId)` before acknowledging.
      */
     openBoard(boardId: string, context: Partial<SyncContext> = {}) {
-      return hocuspocus.openDirectConnection(boardId, context as SyncContext);
+      return hocuspocus.openDirectConnection(boardId, { ...context, serverSide: true } as SyncContext);
     },
     /**
      * Runs `work` on a board's live document (loading it if needed) for a server-side reader or writer: the REST
@@ -362,7 +378,10 @@ export function createSyncServer({
      * after that, it unloads, and unloading flushes it.
      */
     async withBoard<T>(boardId: string, context: Partial<SyncContext>, work: (document: Y.Doc) => T): Promise<T> {
-      const connection = await hocuspocus.openDirectConnection(boardId, context as SyncContext);
+      const connection = await hocuspocus.openDirectConnection(boardId, {
+        ...context,
+        serverSide: true,
+      } as SyncContext);
       try {
         if (!connection.document) throw new Error(`board ${boardId} could not be opened`);
         return work(connection.document);

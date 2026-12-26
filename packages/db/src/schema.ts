@@ -329,3 +329,46 @@ export const aiJobAudio = pgTable('ai_job_audio', {
   data: bytea('data').notNull(),
   createdAt: createdAt(),
 });
+
+/**
+ * A private note written during a guided session (section 6, extra). Only its author can read it; it is not in the
+ * board document, so nobody else's tab ever receives it. The reveal turns a session's notes into stickies (the server
+ * writes them into the document) and deletes them here. Notes of a session that ended without a reveal are deleted
+ * when the next one starts, and all go with the board or the person.
+ */
+export const sessionNotes = pgTable(
+  'session_notes',
+  {
+    id: text('id').primaryKey(),
+    boardId: text('board_id')
+      .notNull()
+      .references(() => boards.id, { onDelete: 'cascade' }),
+    sessionId: text('session_id').notNull(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** Which of the session's columns it was written for. */
+    column: integer('column').notNull(),
+    text: text('text').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [index('session_notes_board_session_idx').on(table.boardId, table.sessionId, table.createdAt)],
+);
+
+/**
+ * When each person last left each board (section 6, extra: "Catch me up"), by the database clock (the same clock as
+ * the versions it is compared with). Written by the sync server when one of their connections closes.
+ */
+export const boardVisits = pgTable(
+  'board_visits',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    boardId: text('board_id')
+      .notNull()
+      .references(() => boards.id, { onDelete: 'cascade' }),
+    leftAt: timestamp('left_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.boardId] })],
+);

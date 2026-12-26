@@ -19,6 +19,7 @@ import {
   findingBody,
   getObject,
   getObjects,
+  getVotes,
   nodeAliasFor,
   normalizeCritique,
   normalizeSummary,
@@ -141,16 +142,19 @@ export function aiContext(kind: AiJobKind, input: unknown, doc: Doc): unknown | 
     case 'voice':
       return {}; // the recording itself is added by the claim route (it is stored apart from the board)
     case 'summary': {
+      const votes = getVotes(doc).counts; // a guided session's votes say what the group cares about most
       const objects = (input as SummaryInput).objectIds.flatMap((id, index) => {
         const object = getObject(doc, id);
         if (!object) return [];
         const frame = object.parentId ? getObject(doc, object.parentId) : undefined;
+        const count = votes.get(id) ?? 0;
         return [
           {
             alias: objectAliasFor(index),
             type: object.type,
             text: object.text.slice(0, MAX_TEXT),
             ...(frame?.text ? { frame: frame.text.slice(0, 80) } : {}),
+            ...(count > 0 ? { votes: count } : {}),
           },
         ];
       });

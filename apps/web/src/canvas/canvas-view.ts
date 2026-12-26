@@ -217,6 +217,28 @@ export class CanvasView {
     this.setCamera(bounds ? fitBounds(bounds, this.viewport) : centeredOnOrigin(this.viewport));
   }
 
+  /** Whether the last camera move was this person's own or came from following someone (P8: follow stops on your own move). */
+  lastCameraSource: 'person' | 'follow' = 'person';
+
+  /** The middle of the view and the zoom: what others see of where this person is looking (follow, P8). */
+  getViewState(): { cx: number; cy: number; zoom: number } {
+    const { zoom } = this.camera;
+    return {
+      cx: this.camera.x + this.viewport.width / (2 * zoom),
+      cy: this.camera.y + this.viewport.height / (2 * zoom),
+      zoom,
+    };
+  }
+
+  /** Looks where someone else is looking: the same middle and zoom (following, P8). */
+  followView(state: { cx: number; cy: number; zoom: number }): void {
+    const zoom = Math.min(Math.max(state.zoom, 0.05), 8);
+    this.setCamera(
+      { zoom, x: state.cx - this.viewport.width / (2 * zoom), y: state.cy - this.viewport.height / (2 * zoom) },
+      'follow',
+    );
+  }
+
   /** The part of the board in view, in board coordinates (where an AI diagram or summary should land). */
   visibleWorld(): { x: number; y: number; w: number; h: number } {
     const { minX, minY, maxX, maxY } = visibleBounds(this.camera, this.viewport);
@@ -764,7 +786,8 @@ export class CanvasView {
 
   // --- camera and input --------------------------------------------------------------------------------------
 
-  private setCamera(camera: Camera): void {
+  private setCamera(camera: Camera, source: 'person' | 'follow' = 'person'): void {
+    this.lastCameraSource = source;
     this.camera = camera;
     this.host.dataset.zoom = camera.zoom.toFixed(4);
     this.host.dataset.cameraX = camera.x.toFixed(2);

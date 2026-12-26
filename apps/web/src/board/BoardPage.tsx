@@ -9,6 +9,7 @@ import {
   getObject,
   getObjects,
   type NotificationInfo,
+  sessionStickies,
   type TemplateId,
   type ThreadInfo,
   unionBounds,
@@ -21,15 +22,20 @@ import { navigate } from '../lib/router';
 import { tabStorage } from '../lib/storage';
 import { boardToken, forgetBoardToken, setBoardToken, urlToken } from '../lib/url-token';
 import { updateBoard } from '../lib/workspaces';
+import { AgendaBar, PrivateNotes, StartSessionDialog, VoteChips } from './AgendaBar';
 import { AiNotice, AiPanel, type AiRequest, AiToast } from './AiPanel';
 import { mountAccessibleList } from './accessible-list';
 import { AiJobs } from './ai-jobs';
 import { BoardSession, type ConnectionState, type Participant } from './board-session';
+import { CatchUpPanel, CatchUpToast, useCatchUp } from './CatchUp';
 import { CommentPins, CommentsPanel, NotificationsButton, NotificationToast } from './CommentsPanel';
 import { CommentsStore } from './comments-store';
 import { ExportDialog } from './ExportDialog';
+import { GuidedSession } from './guided-session';
 import { HistoryPanel } from './HistoryPanel';
 import { JoinView } from './JoinView';
+import { PresenceOverlay } from './PresenceUI';
+import { PresenceFeatures } from './presence-features';
 import { SharePanel } from './SharePanel';
 import { TemplatesDialog } from './TemplatesDialog';
 
@@ -170,7 +176,12 @@ function BoardView({
   const [exporting, setExporting] = useState(false);
   const [templates, setTemplates] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [panel, setPanel] = useState<'ai' | 'comments' | null>(null);
+  const [presence, setPresence] = useState<PresenceFeatures | null>(null);
+  const [guided, setGuided] = useState<GuidedSession | null>(null);
+  const [startingSession, setStartingSession] = useState(false);
+  /** The session whose private notes this person hid (they open again for the next one). */
+  const [notesHiddenFor, setNotesHiddenFor] = useState<string | null>(null);
+  const [panel, setPanel] = useState<'ai' | 'comments' | 'catch-up' | null>(null);
   const aiOpen = panel === 'ai';
   const [comments, setComments] = useState<CommentsStore | null>(null);
   const [focusThreadId, setFocusThreadId] = useState<string | null>(null);
@@ -198,11 +209,59 @@ function BoardView({
   }, [session, apiToken]);
 
   useEffect(() => {
+    if (!session || !canvas) return;
+    const created = new PresenceFeatures(session, canvas.view);
+    setPresence(created);
+    return () => created.destroy();
+  }, [session, canvas]);
+
+  useEffect(() => {
     if (!session) return;
     const created = new CommentsStore(session, apiToken);
     setComments(created);
     return () => created.destroy();
   }, [session, apiToken]);
+
+  useEffect(() => {
+    if (!session) return;
+    const created = new GuidedSession(session, apiToken, me.user.id);
+    setGuided(created);
+    return () => created.destroy();
+  }, [session, apiToken, me.user.id]);
+  const guidedState = useSyncExternalStore(
+    guided?.subscribe ?? noSubscription,
+    () => guided?.getSnapshot().session ?? null,
+  );
+  const notesOpen = !!guidedState && notesHiddenFor !== guidedState.id;
+
+  const catchUp = useCatchUp(session, boardId, apiToken);
+  const [catchUpSeen, setCatchUpSeen] = useState(false);
+  const openCatchUp = useCallback(() => {
+    setCatchUpSeen(true);
+    setPanel('catch-up');
+    void catchUp.refresh();
+  }, [catchUp.refresh]);
+
+  // The reveal and the vote: every tab watching moves to the notes, so everyone reads them together.
+  useEffect(
+    () =>
+      guided?.onStep((state) => {
+        if (!session || !canvas || (state.step !== 'group' && state.step !== 'vote')) return;
+        const bounds = unionBounds(
+          (state.step === 'group'
+            ? state.frameIds
+            : withFrames(session.doc, sessionStickies(session.doc, state))
+          ).flatMap((id) => {
+            const object = getObject(session.doc, id);
+            return object
+              ? [{ minX: object.x, minY: object.y, maxX: object.x + object.w, maxY: object.y + object.h }]
+              : [];
+          }),
+        );
+        if (bounds) canvas.view.showBounds(bounds, coveredByPanel());
+      }),
+    [guided, session, canvas],
+  );
 
   /** Moves the view to an AI result: the frames it made, which land next to everything else on the board. */
   const showAiResult = useCallback(
@@ -217,7 +276,7 @@ function BoardView({
             : [];
         }),
       );
-      if (bounds) canvas.view.showBounds(bounds, coveredByAiPanel());
+      if (bounds) canvas.view.showBounds(bounds, coveredByPanel());
     },
     [session, canvas],
   );
@@ -285,7 +344,7 @@ function BoardView({
       const object = session && getObject(session.doc, id);
       if (!object || !canvas) return;
       const bounds = { minX: object.x, minY: object.y, maxX: object.x + object.w, maxY: object.y + object.h };
-      canvas.view.showBounds(bounds, coveredByAiPanel());
+      canvas.view.showBounds(bounds, coveredByPanel());
       canvas.ui.setState({ selection: [id] });
     },
     [session, canvas],
@@ -337,7 +396,7 @@ function BoardView({
       );
       const added = ids.flatMap((objectId) => getObject(session.doc, objectId) ?? []);
       const bounds = unionBounds(added.map((o) => ({ minX: o.x, minY: o.y, maxX: o.x + o.w, maxY: o.y + o.h })));
-      if (bounds) canvas.view.showBounds(bounds, coveredByAiPanel());
+      if (bounds) canvas.view.showBounds(bounds, coveredByPanel());
       setNotice('Template added. Ctrl+Z removes it.');
     },
     [session, canvas, me.user.id],
@@ -381,7 +440,7 @@ function BoardView({
           </span>
         </span>
         {!me.canEdit && <span className="badge">Read-only</span>}
-        {session && <Participants session={session} />}
+        {session && <Participants session={session} presence={presence} />}
         <button
           type="button"
           className="button compact"
@@ -412,6 +471,7 @@ function BoardView({
         </button>
         {/* On phones these fold behind "More"; elsewhere they sit in the bar like the rest. */}
         <div id="bar-secondary" className={`bar-secondary${moreOpen ? ' open' : ''}`}>
+          {session && presence && <BringEveryone session={session} presence={presence} />}
           {me.canEdit && (
             <button
               type="button"
@@ -421,6 +481,18 @@ function BoardView({
               data-testid="templates-button"
             >
               Templates
+            </button>
+          )}
+          {me.canEdit && !guidedState && (
+            <button
+              type="button"
+              className="button compact"
+              onClick={() => setStartingSession(true)}
+              disabled={!guided}
+              data-testid="session-button"
+              title="Run a guided session: a retro, a brainstorm or a design review"
+            >
+              Session
             </button>
           )}
           <button type="button" className="button compact" onClick={() => setHistory(true)}>
@@ -442,6 +514,18 @@ function BoardView({
           )}
         </div>
       </header>
+      {guided && session && canvas && (
+        <AgendaBar
+          store={guided}
+          session={session}
+          canEdit={me.canEdit}
+          notesOpen={notesOpen}
+          onToggleNotes={() => setNotesHiddenFor(notesOpen ? (guidedState?.id ?? null) : null)}
+          revealViewport={() => canvas.view.visibleWorld()}
+          onGroup={clusterWithAi}
+          onSummary={(objectIds) => startAi({ kind: 'summary', objectIds })}
+        />
+      )}
 
       <main className="board-stage">
         <h1 className="visually-hidden">{name}</h1>
@@ -454,6 +538,13 @@ function BoardView({
             onCluster={me.canEdit ? clusterWithAi : undefined}
             onTemplates={me.canEdit ? () => setTemplates(true) : undefined}
           />
+        )}
+        {presence && canvas && <PresenceOverlay features={presence} canvas={canvas} />}
+        {guided && session && canvas && (
+          <VoteChips store={guided} session={session} canvas={canvas} canVote={me.canEdit} />
+        )}
+        {guided && me.canEdit && notesOpen && guidedState?.step === 'write' && (
+          <PrivateNotes store={guided} onClose={() => setNotesHiddenFor(guidedState.id)} />
         )}
         {session && comments && canvas && (
           <CommentPins store={comments} session={session} canvas={canvas} onOpen={openThread} />
@@ -477,6 +568,19 @@ function BoardView({
             onUndoFix={(batchId) => {
               if (!session.history.undoAi(batchId)) setNotice('That fix was already undone.');
             }}
+            onClose={() => setPanel(null)}
+          />
+        )}
+        {panel === 'catch-up' && (
+          <CatchUpPanel
+            info={catchUp.info}
+            onShowObject={showObject}
+            onShowArea={(item) =>
+              canvas?.view.showBounds(
+                { minX: item.x, minY: item.y, maxX: item.x + item.w, maxY: item.y + item.h },
+                coveredByPanel(),
+              )
+            }
             onClose={() => setPanel(null)}
           />
         )}
@@ -506,7 +610,7 @@ function BoardView({
               const bounds = unionBounds(
                 added.map((o) => ({ minX: o.x, minY: o.y, maxX: o.x + o.w, maxY: o.y + o.h })),
               );
-              if (bounds) canvas.view.showBounds(bounds, coveredByAiPanel());
+              if (bounds) canvas.view.showBounds(bounds, coveredByPanel());
               setNotice(`Added ${ids.length} ${ids.length === 1 ? 'sticky' : 'stickies'}. Ctrl+Z removes them.`);
             }}
             onResolveFindings={(job) => {
@@ -532,17 +636,32 @@ function BoardView({
             />
           )}
           {notice && <AiNotice text={notice} onDone={clearNotice} />}
+          {catchUp.info && !catchUpSeen && (
+            <CatchUpToast info={catchUp.info} onOpen={openCatchUp} onDismiss={() => setCatchUpSeen(true)} />
+          )}
         </div>
       </main>
 
       <ul ref={listRef} className="visually-hidden" aria-label="Objects on this board" data-testid="board-objects" />
       {sharing && <SharePanel boardId={boardId} onClose={() => setSharing(false)} />}
       {templates && <TemplatesDialog onApply={addTemplate} onClose={() => setTemplates(false)} />}
+      {startingSession && guided && (
+        <StartSessionDialog
+          onStart={(kind, votes) => guided.start(kind, votes)}
+          onClose={() => setStartingSession(false)}
+        />
+      )}
       {exporting && session && canvas && (
         <ExportDialog session={session} canvas={canvas} boardName={name} onClose={() => setExporting(false)} />
       )}
       {history && (
-        <HistoryPanel boardId={boardId} token={apiToken} canEdit={me.canEdit} onClose={() => setHistory(false)} />
+        <HistoryPanel
+          boardId={boardId}
+          token={apiToken}
+          canEdit={me.canEdit}
+          onCatchUp={openCatchUp}
+          onClose={() => setHistory(false)}
+        />
       )}
       {session && snapshot?.rejected && (
         <RefusedChanges
@@ -633,8 +752,9 @@ export function RenameInput({
 }
 
 /** How much of the canvas the open AI panel hides: on the right (beside it), or at the bottom (phone sheet). */
-function coveredByAiPanel(): { right?: number; bottom?: number } {
-  const panel = document.querySelector('[data-testid="ai-panel"]')?.getBoundingClientRect();
+/** How much of the canvas the open side panel (AI, comments, catch up) covers, so what is shown stays in sight. */
+function coveredByPanel(): { right?: number; bottom?: number } {
+  const panel = document.querySelector('.side-panel')?.getBoundingClientRect();
   const canvas = document.querySelector('[data-testid="canvas"]')?.getBoundingClientRect();
   if (!panel || !canvas) return {};
   const sheet = panel.left - canvas.left < canvas.width / 4;
@@ -654,6 +774,12 @@ function cachedMe(boardId: string): Me | null {
 }
 
 const noSubscription = () => () => undefined;
+
+/** These objects and the frames they are in (to show notes with their column titles). */
+function withFrames(doc: BoardSession['doc'], ids: string[]): string[] {
+  const parents = ids.flatMap((id) => getObject(doc, id)?.parentId ?? []);
+  return [...new Set([...ids, ...parents])];
+}
 const noSnapshot = () => null;
 
 /** The board as this device has it (including the refused changes), as a JSON file the person can keep. */
@@ -723,6 +849,7 @@ function ConnectionBadge({ session }: { session: BoardSession }) {
     <span
       className={`pill pill-${snapshot.state}`}
       role="status"
+      data-testid="connection"
       data-state={snapshot.state}
       data-unsynced={snapshot.unsynced}
       data-pending={snapshot.pending}
@@ -734,17 +861,49 @@ function ConnectionBadge({ session }: { session: BoardSession }) {
   );
 }
 
-function Participants({ session }: { session: BoardSession }) {
+/** Who else is here. Each avatar follows that person (section 6, extra). */
+function Participants({ session, presence }: { session: BoardSession; presence: PresenceFeatures | null }) {
   const people: Participant[] = useSyncExternalStore(session.subscribeParticipants, session.getParticipants);
+  const following = useSyncExternalStore(
+    presence?.subscribe ?? noSubscription,
+    () => presence?.getSnapshot().following?.clientId ?? null,
+  );
   if (people.length === 0) return <span className="muted here-now">Only you here</span>;
   return (
     <ul className="here-now" aria-label="Also here" data-testid="participants">
       {people.map(({ clientId, user }) => (
         <li key={clientId}>
-          <Avatar name={user.name} color={user.color} />
+          <button
+            type="button"
+            className="avatar-button"
+            aria-pressed={following === clientId}
+            aria-label={following === clientId ? `Stop following ${user.name}` : `Follow ${user.name}`}
+            title={following === clientId ? `Stop following ${user.name}` : `Follow ${user.name}`}
+            disabled={!presence}
+            onClick={() => presence?.follow(following === clientId ? null : clientId)}
+          >
+            <Avatar name={user.name} color={user.color} />
+          </button>
         </li>
       ))}
     </ul>
+  );
+}
+
+/** Everyone else here follows this person's view until they move (section 6, extra). Shown when others are here. */
+function BringEveryone({ session, presence }: { session: BoardSession; presence: PresenceFeatures }) {
+  const people: Participant[] = useSyncExternalStore(session.subscribeParticipants, session.getParticipants);
+  if (people.length === 0) return null;
+  return (
+    <button
+      type="button"
+      className="button compact"
+      onClick={() => presence.bringEveryone()}
+      data-testid="bring-everyone"
+      title="Everyone else here follows this view until they move"
+    >
+      Bring everyone
+    </button>
   );
 }
 

@@ -58,6 +58,17 @@ describe('the demo summary (no key set)', () => {
       { task: 'We should add dark mode', owner: null, due: null, sources: ['o5'] },
     ]);
   });
+  it('names the most-voted notes of a guided session, and the prompt tells the model what votes mean', () => {
+    const voted = notes.map((note) =>
+      note.alias === 'o5' ? { ...note, votes: 3 } : note.alias === 'o2' ? { ...note, votes: 1 } : note,
+    );
+    expect(demoSummary(voted).overview).toContain(
+      'Most votes: "We should add dark mode" (3), "Who owns the migration?" (1).',
+    );
+    expect(demoSummary(notes).overview).not.toContain('Most votes');
+    expect(summaryPrompt(voted).system).toContain('votes, when a note has them');
+    expect(summaryPrompt(voted).user).toContain('"votes":3');
+  });
 });
 
 describe('prompts and schemas for diagrams and summaries', () => {

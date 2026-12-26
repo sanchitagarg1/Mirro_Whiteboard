@@ -27,7 +27,7 @@ test('offline: edit, reload while offline, reconnect; both sides’ edits surviv
   await openBoard(page, session, session.editor_token);
   // The service worker controls the page once it has cached the shell.
   await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller), undefined, { timeout: 15_000 });
-  const status = page.locator('[role="status"]');
+  const status = page.getByTestId('connection');
 
   await context.setOffline(true);
   await expect(status).toHaveAttribute('data-state', 'offline');
@@ -67,7 +67,7 @@ test('a viewer’s tab never picks up an editor’s unsent changes (the device c
   const editor = await context.newPage();
   await openBoard(editor, session, session.editor_token);
   await context.setOffline(true);
-  await expect(editor.locator('[role="status"]')).toHaveAttribute('data-state', 'offline');
+  await expect(editor.getByTestId('connection')).toHaveAttribute('data-state', 'offline');
   await addSticky(editor, 'unsent', { x: 300, y: 0 });
 
   // The editor's tab closes while still offline: its change stays unsent, in its device copy only. Then another tab
@@ -105,7 +105,7 @@ test('edit access lost while offline: the changes are explained and can be downl
   await owner.request.post(`/api/workspaces/${workspaceId}/members`, { data: { email: memberEmail } });
 
   await member.goto(`/board/${boardId}`);
-  const status = member.locator('[role="status"]');
+  const status = member.getByTestId('connection');
   await expect(status).toHaveAttribute('data-state', 'live');
   await memberContext.setOffline(true);
   await expect(status).toHaveAttribute('data-state', 'offline');

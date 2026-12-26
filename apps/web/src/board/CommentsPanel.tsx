@@ -582,10 +582,18 @@ export function NotificationsButton({
         aria-expanded={open}
         aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
         data-testid="notifications-button"
+        title="Notifications"
         data-unread={unread}
         onClick={() => setOpen((shown) => !shown)}
       >
-        Notifications{unread > 0 && <span className="count-badge">{unread}</span>}
+        {/* A bell keeps the top bar to one row; the button is named for screen readers and has a tooltip. */}
+        <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false">
+          <g fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M5 8.5a5 5 0 0 1 10 0c0 4 2 5.5 2 5.5H3s2-1.5 2-5.5" />
+            <path d="M8.3 16.5a1.8 1.8 0 0 0 3.4 0" />
+          </g>
+        </svg>
+        {unread > 0 && <span className="count-badge">{unread}</span>}
       </button>
       {open && (
         <div className="notifications-list" role="dialog" aria-label="Notifications" data-testid="notifications-list">

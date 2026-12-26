@@ -71,6 +71,20 @@
       "when": 1798215188563,
       "tag": "0009_voice",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798221650079,
+      "tag": "0010_session_notes",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798222967482,
+      "tag": "0011_board_visits",
+      "breakpoints": true
     }
   ]
 }

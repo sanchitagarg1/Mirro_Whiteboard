@@ -26,11 +26,14 @@ export function HistoryPanel({
   boardId,
   token,
   canEdit,
+  onCatchUp,
   onClose,
 }: {
   boardId: string;
   token: string | null;
   canEdit: boolean;
+  /** Opens "Catch me up": what changed since this person's last visit, worked out from these versions. */
+  onCatchUp: () => void;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -110,6 +113,20 @@ export function HistoryPanel({
           ✕
         </button>
       </div>
+      <p className="history-catch-up">
+        <span className="muted">Only what changed since your last visit:</span>
+        <button
+          type="button"
+          className="button compact"
+          data-testid="history-catch-up"
+          onClick={() => {
+            dialog.current?.close();
+            onCatchUp();
+          }}
+        >
+          Catch me up
+        </button>
+      </p>
       {canEdit && (
         <form className="inline-form" onSubmit={onSave}>
           <label>

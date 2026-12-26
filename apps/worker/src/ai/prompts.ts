@@ -87,6 +87,8 @@ export interface ObjectForModel {
   type: string;
   text: string;
   frame?: string;
+  /** Votes the note got in a guided session, when it got any. */
+  votes?: number;
 }
 
 /** Section 6 (c): the board's notes in, a summary with sources out. */
@@ -101,10 +103,12 @@ Rules:
   "Friday" in "send it by Friday"), otherwise null. Never invent either.
 - Every point and action item lists "sources": the aliases of the notes it comes from (at least one). Use only
   aliases that appear in the data. Leave a list empty rather than invent anything.
+- votes, when a note has them, is how many people voted for it: what the group cares about most. Put the most-voted
+  themes first and name the most-voted ideas in the overview.
 ${SAFETY}
 Reply with only a JSON object of this shape:
 {"overview":"...","themes":[{"text":"...","sources":["o1"]}],"decisions":[],"openQuestions":[],"actionItems":[{"task":"...","owner":null,"due":null,"sources":["o2"]}]}`,
-    user: `Summarise these ${objects.length} notes. Each line is one note: its alias, kind, text and the frame it is in.\n${boardData(objects)}`,
+    user: `Summarise these ${objects.length} notes. Each line is one note: its alias, kind, text, the frame it is in and its votes (if any).\n${boardData(objects)}`,
     task: { kind: 'summary', objects: [...objects] },
   };
 }

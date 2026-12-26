@@ -2,6 +2,7 @@
 // not exported: section 4 requires every change to go through these typed operations.
 export * from './clipboard';
 export * from './colors';
+export * from './diff';
 export * from './display-list';
 export { getObject, getObjects, getSchemaVersion, readObject, SCHEMA_VERSION } from './document';
 export * from './geometry';
@@ -29,6 +30,38 @@ export {
   textEdit,
   updateObject,
 } from './operations';
+export {
+  createNoteSchema,
+  editNoteSchema,
+  endSession,
+  getSession,
+  getVotes,
+  observeSession,
+  type PrivateNoteForReveal,
+  type PrivateNoteInfo,
+  revealNotes,
+  SESSION_KIND_INFO,
+  SESSION_KINDS,
+  SESSION_LIMITS,
+  SESSION_NOTES_MESSAGE,
+  SESSION_STEPS,
+  SESSION_TIMER_MAX,
+  type SessionAction,
+  type SessionColumn,
+  type SessionKind,
+  type SessionKindInfo,
+  type SessionNotesMessage,
+  type SessionState,
+  type SessionStep,
+  sessionActionSchema,
+  sessionStickies,
+  setSessionStep,
+  setSessionTimer,
+  startSession,
+  toggleVote,
+  type VoteResult,
+  type Votes,
+} from './session';
 export { applyTemplate, TEMPLATE_IDS, TEMPLATES, type TemplateId, type TemplateInfo } from './templates';
 export * from './text-cursor';
 export * from './text-layout';

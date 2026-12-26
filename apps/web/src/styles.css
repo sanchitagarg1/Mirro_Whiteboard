@@ -1590,8 +1590,484 @@ ul.here-now {
     gap: 0.5rem;
     width: 100%;
   }
+}
 
+/* Narrower screens: the avatar (titled "You") stands in for the name, so the actions keep to one row */
+@media (max-width: 1180px) {
   .you-name {
     display: none;
   }
+}
+
+/* Follow, bring everyone, reactions (P8 extras) */
+.avatar-button {
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: none;
+  cursor: pointer;
+}
+
+.avatar-button[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+
+.following {
+  position: absolute;
+  top: 4.25rem;
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  width: max-content;
+  max-width: calc(100% - 2rem);
+  padding: 0.35rem 0.5rem 0.35rem 0.75rem;
+  border: 2px solid var(--accent);
+  border-radius: 1.25rem;
+  background: var(--surface);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.15);
+  font-size: 0.9rem;
+  transform: translateX(-50%);
+}
+
+.following-dot {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+}
+
+.following-text {
+  min-width: 0;
+}
+
+.following .button {
+  flex: none;
+}
+
+.reactions {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.reaction {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  transform: translate(-50%, -100%);
+  animation: reaction-float 2.5s ease-out forwards;
+}
+
+.reaction-emoji {
+  font-size: 2rem;
+  line-height: 1;
+}
+
+.reaction-name {
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+@keyframes reaction-float {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -80%) scale(0.6);
+  }
+  15% {
+    opacity: 1;
+    transform: translate(-50%, -100%) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -260%) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reaction {
+    animation: reaction-fade 2.5s linear forwards;
+  }
+
+  @keyframes reaction-fade {
+    0%,
+    70% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+}
+
+.reaction-bar {
+  position: absolute;
+  bottom: 3.25rem;
+  left: 1rem;
+  z-index: 2;
+  display: flex;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0.2rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+}
+
+.reaction-button {
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+
+.reaction-button:hover {
+  background: var(--surface-2);
+}
+
+.reaction-toggle {
+  display: none;
+}
+
+/* Phones: one button that opens the reactions, so the bar stays clear of the minimap and zoom controls */
+@media (max-width: 640px) {
+  .reaction-toggle {
+    display: block;
+  }
+
+  .reaction-bar:not(.open) .reaction-button:not(.reaction-toggle) {
+    display: none;
+  }
+
+  .reaction-bar.open {
+    z-index: 4;
+    flex-wrap: wrap;
+    max-width: calc(100% - 2rem);
+  }
+}
+
+/* Guided session (P8 extras): the agenda bar, private notes, vote chips */
+.agenda-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  padding: 0.45rem 1rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 0.9rem;
+}
+
+.agenda-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agenda-step {
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.agenda-step.done {
+  color: var(--text);
+}
+
+.agenda-step.current {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.agenda-timer,
+.agenda-now {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.agenda-now {
+  margin-left: auto;
+}
+
+.agenda-presets {
+  min-height: 2rem;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.session-timer {
+  min-width: 4.5rem;
+  font-size: 1.15rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-timer.done {
+  color: var(--danger);
+}
+
+.agenda-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.session-votes {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.5rem 0;
+}
+
+.private-notes {
+  position: absolute;
+  top: 4.25rem;
+  left: 1rem;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: min(20rem, calc(100% - 2rem));
+  max-height: calc(100% - 11rem);
+  padding: 0.9rem;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.9rem;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+}
+
+.private-notes h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.private-notes h3 {
+  margin: 0.25rem 0;
+  font-size: 0.85rem;
+}
+
+.private-hint {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.private-notes form {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.private-notes textarea {
+  width: 100%;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
+.private-notes form .button {
+  justify-self: start;
+}
+
+.note-columns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.note-column {
+  display: flex;
+  gap: 0.3rem;
+  align-items: center;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--border);
+  border-left-width: 4px;
+  border-radius: 0.4rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.note-group ul {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.private-note {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 0.35rem 0.25rem 0.35rem 0.6rem;
+  border: 1px solid var(--border);
+  border-left-width: 4px;
+  border-radius: 0.4rem;
+  overflow-wrap: anywhere;
+}
+
+.color-green {
+  border-left-color: #3c9a2e;
+}
+
+.color-orange {
+  border-left-color: #d9771f;
+}
+
+.color-blue {
+  border-left-color: #2f7ad1;
+}
+
+.color-yellow {
+  border-left-color: #c9a300;
+}
+
+.color-red {
+  border-left-color: #d0443a;
+}
+
+.color-purple {
+  border-left-color: #7d5ccc;
+}
+
+.vote-chips {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.vote-chip {
+  position: absolute;
+  min-width: 2.6rem;
+  height: 1.7rem;
+  padding: 0 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.2);
+  transform: translate(-100%, -100%);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.vote-chip.mine {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.vote-chip:disabled {
+  cursor: default;
+}
+
+.vote-limit {
+  position: absolute;
+  top: 4.25rem;
+  left: 50%;
+  margin: 0;
+  padding: 0.35rem 0.75rem;
+  border-radius: 0.6rem;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 0.85rem;
+  transform: translateX(-50%);
+}
+
+@media (max-width: 640px) {
+  .agenda-bar {
+    padding: 0.4rem 0.75rem;
+  }
+
+  .agenda-step:not(.current) {
+    display: none;
+  }
+
+  .agenda-now {
+    margin-left: 0;
+  }
+}
+
+/* Catch me up (P8 extras) */
+.history-catch-up {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0 0 0.75rem;
+}
+
+.catch-up-panel h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.catch-up-section h3 {
+  margin: 0.5rem 0 0.3rem;
+  font-size: 0.9rem;
+}
+
+.catch-up-section ul {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.catch-up-item {
+  display: grid;
+  gap: 0.1rem;
+  width: 100%;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.catch-up-item:hover {
+  background: var(--surface-2);
+}
+
+.catch-up-item .muted {
+  font-size: 0.8rem;
 }

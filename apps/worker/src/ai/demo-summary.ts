@@ -50,10 +50,18 @@ export function demoSummary(objects: readonly ObjectForModel[]): SummaryOutput {
     });
 
   const notes = `${objects.length} ${objects.length === 1 ? 'note' : 'notes'}`;
+  const voted = objects
+    .filter((o) => (o.votes ?? 0) > 0)
+    .sort((a, b) => (b.votes ?? 0) - (a.votes ?? 0))
+    .slice(0, 2);
+  const mostVoted = voted.length
+    ? ` Most votes: ${voted.map((o) => `"${clip(o.text).slice(0, 60)}" (${o.votes})`).join(', ')}.`
+    : '';
   return {
-    overview: common.length
-      ? `${notes} on the board. The words that come up most: ${common.join(', ')}.`
-      : `${notes} on the board.`,
+    overview:
+      (common.length
+        ? `${notes} on the board. The words that come up most: ${common.join(', ')}.`
+        : `${notes} on the board.`) + mostVoted,
     themes: themes.slice(0, 8),
     decisions: decisions.slice(0, 10),
     openQuestions: openQuestions.slice(0, 10),
