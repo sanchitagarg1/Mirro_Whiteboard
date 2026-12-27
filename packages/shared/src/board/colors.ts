@@ -22,10 +22,10 @@ const SWATCHES: Record<ObjectColor, [string, string, string, string]> = {
   blue: ['#cfe5ff', '#21446b', '#2f7ad1', '#7fb6f2'],
   teal: ['#c6f0ea', '#1d5550', '#1f9d8f', '#6fd3c6'],
   green: ['#d4f2c8', '#2f5227', '#3c9a2e', '#87d27a'],
-  gray: ['#e6e6e1', '#3b403e', '#7b8480', '#a9b2ae'],
+  gray: ['#e2e8f0', '#334155', '#64748b', '#94a3b8'],
 };
 
-const INK: Record<Theme, string> = { light: '#1d2321', dark: '#e7ebe9' };
+const INK: Record<Theme, string> = { light: '#0f172a', dark: '#f1f5f9' };
 
 export function isObjectColor(value: unknown): value is ObjectColor {
   return typeof value === 'string' && (OBJECT_COLORS as readonly string[]).includes(value);
@@ -35,7 +35,7 @@ export function isObjectColor(value: unknown): value is ObjectColor {
 function inkOn(hex: string): string {
   const n = Number.parseInt(hex.slice(1), 16);
   const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 140 ? '#1d2321' : '#f5f7f6';
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 140 ? '#0f172a' : '#f8fafc';
 }
 
 export type PaintRole = 'sticky' | 'shape' | 'frame' | 'line';
@@ -54,7 +54,7 @@ export function paintFor(color: string | null, role: PaintRole, theme: Theme): P
   const stroke = dark ? strokeDark : strokeLight;
   switch (role) {
     case 'sticky':
-      return { fill, stroke, text: dark ? '#f5f7f6' : '#1d2321' };
+      return { fill, stroke, text: dark ? '#f8fafc' : '#0f172a' };
     case 'frame':
       return { fill: dark ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.025)', stroke, text: INK[theme] };
     case 'shape':

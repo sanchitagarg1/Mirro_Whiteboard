@@ -2,6 +2,7 @@ import { type FormEvent, useState } from 'react';
 import { logIn, safeNext, signUp } from '../lib/account';
 import { ApiError } from '../lib/api';
 import { navigate } from '../lib/router';
+import { LogoMark } from '../ui/icons';
 
 /** Log in and sign up (section 2, M1). Plain forms, so password managers and phone keyboards work as expected. */
 export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
@@ -29,14 +30,22 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
   }
 
   return (
-    <main className="shell narrow">
-      <h1>
+    <main className="auth">
+      <h1 className="auth-brand">
         <a href="/" className="brand-link">
+          <LogoMark />
           Mirro
         </a>
       </h1>
-      <section className="card" aria-labelledby="auth-heading">
-        <h2 id="auth-heading">{signingUp ? 'Create your account' : 'Log in'}</h2>
+      <section className="card auth-card" aria-labelledby="auth-heading">
+        <h2 id="auth-heading" className="auth-title">
+          {signingUp ? 'Create your account' : 'Log in'}
+        </h2>
+        <p className="muted auth-sub">
+          {signingUp
+            ? 'Make boards, invite people and run sessions with the AI facilitator.'
+            : 'Welcome back. Your boards are where you left them.'}
+        </p>
         <form className="form" onSubmit={onSubmit}>
           {signingUp && (
             <label>

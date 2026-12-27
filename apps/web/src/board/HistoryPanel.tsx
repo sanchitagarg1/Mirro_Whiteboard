@@ -52,7 +52,7 @@ export function HistoryPanel({
   }, [boardId, token]);
 
   useEffect(() => {
-    dialog.current?.showModal();
+    dialog.current?.show(); // in the side panel, beside the board (not modal)
     void load();
   }, [load]);
 
@@ -119,10 +119,7 @@ export function HistoryPanel({
           type="button"
           className="button compact"
           data-testid="history-catch-up"
-          onClick={() => {
-            dialog.current?.close();
-            onCatchUp();
-          }}
+          onClick={onCatchUp} // the side panel switches to it
         >
           Catch me up
         </button>

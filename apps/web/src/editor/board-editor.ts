@@ -30,6 +30,7 @@ import type { BoardSession } from '../board/board-session';
 import type { Camera } from '../canvas/camera';
 import { toScreen } from '../canvas/camera';
 import type { CanvasView, InputHandler } from '../canvas/canvas-view';
+import { themeColor } from '../lib/theme';
 import { HANDLES, type Handle, handleCursor, handlePoints, resizeBox } from './resize';
 import { TextEditor } from './text-editor';
 import { TOOL_KEYS, type Tool, type UiStore } from './ui-store';
@@ -744,7 +745,7 @@ export class BoardEditor implements InputHandler {
   // --- overlay -----------------------------------------------------------------------------------------------------
 
   private paintOverlay(ctx: CanvasRenderingContext2D, camera: Camera): void {
-    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#1f7a5c';
+    const accent = themeColor('--accent-primary', '#6366f1');
     const screenRect = (b: { minX: number; minY: number; maxX: number; maxY: number }) => {
       const a = toScreen(camera, { x: b.minX, y: b.minY });
       const c = toScreen(camera, { x: b.maxX, y: b.maxY });

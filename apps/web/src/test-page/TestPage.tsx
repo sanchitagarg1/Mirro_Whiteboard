@@ -7,7 +7,7 @@ import { useQrCode } from '../lib/qr';
 const ROLE_HELP: Record<Role, string> = {
   owner: 'Can do everything, including sharing and deleting the board.',
   editor: 'Can create, change and delete objects.',
-  commenter: 'Can see the board and comment (comments arrive in phase P6).',
+  commenter: 'Can see the board, comment and mention people.',
   viewer: 'Can only look.',
 };
 
@@ -49,20 +49,22 @@ export function TestPage() {
   }
 
   return (
-    <main className="shell wide">
-      <h1>Test board</h1>
-      <p>
-        Creates a board with four users, one per role. Open each role in its own tab to be four people at once: every
-        tab keeps its own token and connects to the server separately.
-      </p>
-      <button type="button" className="button primary" onClick={create} disabled={busy || evalMode === null}>
-        {busy ? 'Creating…' : session ? 'Create another 4-user test board' : 'Create a 4-user test board'}
-      </button>
-      {error && (
-        <p className="error" role="alert">
-          {error}
+    <main className="test-page">
+      <section className="page-intro">
+        <h1>Test board</h1>
+        <p className="muted page-intro-text">
+          Creates a board with four users, one per role. Open each role in its own tab to be four people at once: every
+          tab keeps its own token and connects to the server separately.
         </p>
-      )}
+        <button type="button" className="button primary" onClick={create} disabled={busy || evalMode === null}>
+          {busy ? 'Creating…' : session ? 'Create another 4-user test board' : 'Create a 4-user test board'}
+        </button>
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+      </section>
       {session && (
         <>
           <p className="muted" data-testid="board-id">
@@ -97,25 +99,42 @@ function RoleCard({ role, url }: { role: Role; url: string }) {
   return (
     <section className="card role-card" data-role={role} aria-labelledby={`role-${role}`}>
       <h2 id={`role-${role}`}>{role[0]?.toUpperCase() + role.slice(1)}</h2>
-      <p className="muted">{ROLE_HELP[role]}</p>
-      <div className="actions">
-        <a className="button primary" href={url} target="_blank" rel="noopener noreferrer" data-testid={`open-${role}`}>
-          Open in new tab
-        </a>
-        <button type="button" className="button" onClick={copy}>
-          {copied === 'yes' ? 'Copied' : copied === 'failed' ? 'Copy failed: select the link below' : 'Copy link'}
-        </button>
+      <p className="muted role-help">{ROLE_HELP[role]}</p>
+      {/* Pushed to the bottom of the card, so the buttons, links and codes line up across all four. */}
+      <div className="role-bottom">
+        <div className="actions">
+          <a
+            className="button primary"
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid={`open-${role}`}
+          >
+            Open in new tab
+          </a>
+          <button type="button" className="button" onClick={copy}>
+            {copied === 'yes' ? 'Copied' : copied === 'failed' ? 'Copy failed: select the link below' : 'Copy link'}
+          </button>
+        </div>
+        <input
+          className="link"
+          readOnly
+          value={url}
+          aria-label={`${role} link`}
+          onFocus={(event) => event.target.select()}
+        />
+        <div className="qr-frame">
+          {qr && (
+            <img
+              className="qr"
+              src={qr}
+              alt={`QR code to open the board as ${role} on a phone`}
+              width={160}
+              height={160}
+            />
+          )}
+        </div>
       </div>
-      <input
-        className="link"
-        readOnly
-        value={url}
-        aria-label={`${role} link`}
-        onFocus={(event) => event.target.select()}
-      />
-      {qr && (
-        <img className="qr" src={qr} alt={`QR code to open the board as ${role} on a phone`} width={160} height={160} />
-      )}
     </section>
   );
 }

@@ -13,6 +13,7 @@ import { type KeyboardEvent, useEffect, useId, useReducer, useRef, useState, use
 import { useStore } from 'zustand';
 import type { CanvasHandle } from '../canvas/BoardCanvas';
 import { friendlyError } from '../lib/errors';
+import { BellIcon } from '../ui/icons';
 import type { BoardSession } from './board-session';
 import type { CommentsStore } from './comments-store';
 
@@ -562,76 +563,84 @@ export function CommentPins({
   );
 }
 
-/** The bell: this person's notifications, unread first counted. */
-export function NotificationsButton({
+/** The bell in the top bar: the unread count, and the notifications in the side panel. */
+export function NotificationsBell({
+  store,
+  open,
+  onToggle,
+}: {
+  store: CommentsStore;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const { unread } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  return (
+    <button
+      type="button"
+      className="icon-button bell-button"
+      aria-pressed={open}
+      aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
+      data-tooltip="Notifications"
+      data-testid="notifications-button"
+      data-unread={unread}
+      onClick={onToggle}
+    >
+      <BellIcon />
+      {unread > 0 && <span className="count-badge">{unread}</span>}
+    </button>
+  );
+}
+
+/** This person's notifications (mentions and replies), newest first, in the side panel. */
+export function NotificationsPanel({
   store,
   boardId,
   onOpen,
+  onClose,
 }: {
   store: CommentsStore;
   boardId: string;
   onOpen: (notification: NotificationInfo) => void;
+  onClose: () => void;
 }) {
   const { notifications, unread } = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  const [open, setOpen] = useState(false);
   return (
-    <div className="notifications">
-      <button
-        type="button"
-        className="button compact"
-        aria-expanded={open}
-        aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
-        data-testid="notifications-button"
-        title="Notifications"
-        data-unread={unread}
-        onClick={() => setOpen((shown) => !shown)}
-      >
-        {/* A bell keeps the top bar to one row; the button is named for screen readers and has a tooltip. */}
-        <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false">
-          <g fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M5 8.5a5 5 0 0 1 10 0c0 4 2 5.5 2 5.5H3s2-1.5 2-5.5" />
-            <path d="M8.3 16.5a1.8 1.8 0 0 0 3.4 0" />
-          </g>
-        </svg>
-        {unread > 0 && <span className="count-badge">{unread}</span>}
-      </button>
-      {open && (
-        <div className="notifications-list" role="dialog" aria-label="Notifications" data-testid="notifications-list">
-          <div className="dialog-head">
-            <strong>Notifications</strong>
-            {unread > 0 && (
-              <button type="button" className="link-button" onClick={() => void store.markRead()}>
-                Mark all read
-              </button>
-            )}
-          </div>
-          {notifications.length === 0 ? (
-            <p className="muted">Nothing yet. You are notified when someone mentions you or replies in your threads.</p>
-          ) : (
-            <ul>
-              {notifications.map((notification) => (
-                <li key={notification.id}>
-                  <button
-                    type="button"
-                    className={`notification${notification.readAt ? '' : ' unread'}`}
-                    data-testid="notification"
-                    onClick={() => {
-                      setOpen(false);
-                      void store.markRead([notification.id]);
-                      onOpen(notification);
-                    }}
-                  >
-                    <strong>{describeNotification(notification, boardId)}</strong>
-                    <span>{notification.excerpt}</span>
-                    <span className="muted">{timeOf(notification.createdAt)}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+    <aside className="side-panel notifications-list" aria-label="Notifications" data-testid="notifications-list">
+      <div className="dialog-head">
+        <h2>Notifications</h2>
+        <button type="button" className="button subtle" aria-label="Close" onClick={onClose}>
+          ✕
+        </button>
+      </div>
+      {unread > 0 && (
+        <button type="button" className="link-button" onClick={() => void store.markRead()}>
+          Mark all read
+        </button>
       )}
-    </div>
+      {notifications.length === 0 ? (
+        <p className="muted">Nothing yet. You are notified when someone mentions you or replies in your threads.</p>
+      ) : (
+        <ul>
+          {notifications.map((notification) => (
+            <li key={notification.id}>
+              <button
+                type="button"
+                className={`notification${notification.readAt ? '' : ' unread'}`}
+                data-testid="notification"
+                onClick={() => {
+                  void store.markRead([notification.id]);
+                  onOpen(notification);
+                }}
+              >
+                <strong>{describeNotification(notification, boardId)}</strong>
+                <span>{notification.excerpt}</span>
+                <span className="muted">{timeOf(notification.createdAt)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </aside>
   );
 }
 

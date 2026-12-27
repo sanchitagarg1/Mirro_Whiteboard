@@ -3,7 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="dark light" />
+    <!-- The colour theme before the first paint: dark unless this browser chose light (apps/web/src/lib/theme.ts). -->
+    <script>
+      try {
+        document.documentElement.dataset.theme = localStorage.getItem('mirro.theme') === 'light' ? 'light' : 'dark';
+      } catch {
+        document.documentElement.dataset.theme = 'dark';
+      }
+    </script>
     <!-- Board links can carry a token in the query string: never send the page URL to other sites. -->
     <meta name="referrer" content="no-referrer" />
     <title>Mirro</title>

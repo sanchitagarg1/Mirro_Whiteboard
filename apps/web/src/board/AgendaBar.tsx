@@ -40,7 +40,7 @@ export function StartSessionDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const [votes, setVotes] = useState<number>(SESSION_LIMITS.votes.default);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => dialog.current?.showModal(), []);
+  useEffect(() => dialog.current?.show(), []); // in the side panel, beside the board (not modal)
   return (
     <dialog
       ref={dialog}
@@ -334,10 +334,13 @@ export function PrivateNotes({ store, onClose }: { store: GuidedSession; onClose
     const note = text.trim();
     if (!note) return;
     setError(null);
-    store.addNote(note, Math.min(column, columns.length - 1)).then(
-      () => setText(''),
-      (caught: unknown) => setError(friendlyError(caught)),
-    );
+    // Cleared at once, so the next note can be typed while this one saves; given back only if saving failed and the
+    // field is still empty (clearing on success instead would wipe whatever was typed meanwhile).
+    setText('');
+    store.addNote(note, Math.min(column, columns.length - 1)).catch((caught: unknown) => {
+      setText((current) => current || note);
+      setError(friendlyError(caught));
+    });
   };
   return (
     <aside className="private-notes" aria-label="Your private notes" data-testid="private-notes">

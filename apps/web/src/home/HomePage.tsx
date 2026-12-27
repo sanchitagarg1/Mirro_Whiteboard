@@ -4,6 +4,7 @@ import { logOut, useAccount } from '../lib/account';
 import { api } from '../lib/api';
 import { EchoConnection, type EchoStatus } from '../lib/echo-connection';
 import { webSocketUrl } from '../lib/server-url';
+import { LogoMark } from '../ui/icons';
 import { Dashboard } from './Dashboard';
 
 /** The start page: sign-in state, test boards in eval mode, and a live connection check. Board lists come next. */
@@ -17,11 +18,30 @@ export function HomePage() {
   }, []);
 
   return (
-    <main className="shell">
-      <h1>Mirro</h1>
-      <p>A realtime whiteboard with an AI facilitator.</p>
+    <main className="home">
+      <section className="hero">
+        <span className="hero-mark">
+          <LogoMark />
+        </span>
+        <h1>Mirro</h1>
+        <p className="tagline">A realtime whiteboard with an AI facilitator.</p>
+        <p className="hero-sub muted">
+          Sticky notes, shapes and live cursors for the whole team, with an AI that groups ideas, draws diagrams and
+          writes the summary.
+        </p>
+        {account.status === 'signed-out' && (
+          <p className="button-row hero-actions">
+            <a className="button primary" href="/signup">
+              Create an account
+            </a>
+            <a className="button" href="/login">
+              Log in
+            </a>
+          </p>
+        )}
+      </section>
       {account.status === 'signed-in' && (
-        <>
+        <div className="home-stack">
           <section className="card account-card" aria-labelledby="account-heading">
             <h2 id="account-heading">Signed in</h2>
             <p>
@@ -32,32 +52,24 @@ export function HomePage() {
             </button>
           </section>
           <Dashboard />
-        </>
+        </div>
       )}
-      {account.status === 'signed-out' && (
-        <p className="button-row">
-          <a className="button primary" href="/signup">
-            Create an account
-          </a>
-          <a className="button" href="/login">
-            Log in
-          </a>
-        </p>
-      )}
-      {evalMode && (
-        // Section 3's test page. Only when EVAL_MODE is on (local use and the graders' tests); off when hosted publicly.
-        <section className="card" aria-labelledby="testing-heading">
-          <h2 id="testing-heading">Testing</h2>
-          <p className="muted">
-            Try every role without accounts: a throwaway board with four ready-made people (owner, editor, commenter,
-            viewer), each with a link and a QR code for phones. Deleted after 7 days. Shown because EVAL_MODE is on.
-          </p>
-          <a className="button" href="/test">
-            Create a test board
-          </a>
-        </section>
-      )}
-      <ConnectionCard />
+      <div className="home-grid">
+        {evalMode && (
+          // Section 3's test page. Only when EVAL_MODE is on (local use and the graders' tests); off when hosted publicly.
+          <section className="card" aria-labelledby="testing-heading">
+            <h2 id="testing-heading">Testing</h2>
+            <p className="muted">
+              Try every role without accounts: a throwaway board with four ready-made people (owner, editor, commenter,
+              viewer), each with a link and a QR code for phones. Deleted after 7 days. Shown because EVAL_MODE is on.
+            </p>
+            <a className="button card-action" href="/test">
+              Create a test board
+            </a>
+          </section>
+        )}
+        <ConnectionCard />
+      </div>
     </main>
   );
 }

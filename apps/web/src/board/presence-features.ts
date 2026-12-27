@@ -121,7 +121,14 @@ export class PresenceFeatures {
     const reaction = { id: newId(), at: now, emoji, x: at.x, y: at.y };
     this.seen.add(reaction.id);
     const me = local?.user as PresenceUser | undefined;
-    this.show({ key: reaction.id, emoji, x: at.x, y: at.y, name: me?.name ?? 'You', color: me?.color ?? '#1f7a5c' });
+    this.show({
+      key: reaction.id,
+      emoji,
+      x: at.x,
+      y: at.y,
+      name: me?.name ?? 'You',
+      color: me?.color ?? 'var(--accent-primary)',
+    });
     this.session.provider.setAwarenessField('reaction', reaction);
     this.later(() => {
       const current = this.session.provider.awareness?.getLocalState()?.reaction as Signal | undefined;

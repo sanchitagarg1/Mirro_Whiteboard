@@ -102,7 +102,8 @@ export function arrowHead(from: { x: number; y: number }, to: { x: number; y: nu
 }
 
 /** The background behind a connector's label (the board's own background colour). */
-export const BOARD_BACKGROUND: Record<Theme, string> = { light: '#f7f6f2', dark: '#151918' };
+/** The board's background: the same values as the `--bg-canvas` token (exports cannot read CSS). */
+export const BOARD_BACKGROUND: Record<Theme, string> = { light: '#f8fafc', dark: '#0b0f17' };
 
 function paintConnector(pc: PaintContext, item: Extract<DisplayItem, { kind: 'connector' }>): void {
   const { ctx, zoom } = pc;

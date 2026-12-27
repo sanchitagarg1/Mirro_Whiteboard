@@ -190,7 +190,12 @@ function EmptyState({ view, canEdit, onTemplates }: { view: CanvasView; canEdit:
       <h2>This board is empty</h2>
       <p className="muted">{hint}</p>
       {canEdit && onTemplates && (
-        <button type="button" className="button empty-templates" onClick={onTemplates} data-testid="empty-templates">
+        <button
+          type="button"
+          className="button primary empty-templates"
+          onClick={onTemplates}
+          data-testid="empty-templates"
+        >
           Start from a template
         </button>
       )}

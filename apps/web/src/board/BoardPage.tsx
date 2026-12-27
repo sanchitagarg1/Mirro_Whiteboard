@@ -22,13 +22,26 @@ import { navigate } from '../lib/router';
 import { tabStorage } from '../lib/storage';
 import { boardToken, forgetBoardToken, setBoardToken, urlToken } from '../lib/url-token';
 import { updateBoard } from '../lib/workspaces';
+import {
+  CommentIcon,
+  ExportIcon,
+  GatherIcon,
+  HistoryIcon,
+  LogoMark,
+  MoreIcon,
+  SessionIcon,
+  ShareIcon,
+  SparklesIcon,
+  TemplateIcon,
+} from '../ui/icons';
+import { ThemeToggle } from '../ui/ThemeToggle';
 import { AgendaBar, PrivateNotes, StartSessionDialog, VoteChips } from './AgendaBar';
 import { AiNotice, AiPanel, type AiRequest, AiToast } from './AiPanel';
 import { mountAccessibleList } from './accessible-list';
 import { AiJobs } from './ai-jobs';
 import { BoardSession, type ConnectionState, type Participant } from './board-session';
 import { CatchUpPanel, CatchUpToast, useCatchUp } from './CatchUp';
-import { CommentPins, CommentsPanel, NotificationsButton, NotificationToast } from './CommentsPanel';
+import { CommentPins, CommentsPanel, NotificationsBell, NotificationsPanel, NotificationToast } from './CommentsPanel';
 import { CommentsStore } from './comments-store';
 import { ExportDialog } from './ExportDialog';
 import { GuidedSession } from './guided-session';
@@ -37,6 +50,7 @@ import { JoinView } from './JoinView';
 import { PresenceOverlay } from './PresenceUI';
 import { PresenceFeatures } from './presence-features';
 import { SharePanel } from './SharePanel';
+import { Sidebar } from './Sidebar';
 import { TemplatesDialog } from './TemplatesDialog';
 
 type Problem = { title: string; detail: string };
@@ -172,17 +186,14 @@ function BoardView({
 }) {
   const [session, setSession] = useState<BoardSession | null>(null);
   const [sharing, setSharing] = useState(false);
-  const [history, setHistory] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [templates, setTemplates] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [presence, setPresence] = useState<PresenceFeatures | null>(null);
   const [guided, setGuided] = useState<GuidedSession | null>(null);
-  const [startingSession, setStartingSession] = useState(false);
   /** The session whose private notes this person hid (they open again for the next one). */
   const [notesHiddenFor, setNotesHiddenFor] = useState<string | null>(null);
-  const [panel, setPanel] = useState<'ai' | 'comments' | 'catch-up' | null>(null);
-  const aiOpen = panel === 'ai';
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const togglePanel = useCallback((next: Panel) => setPanel((open) => (open === next ? null : next)), []);
   const [comments, setComments] = useState<CommentsStore | null>(null);
   const [focusThreadId, setFocusThreadId] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -424,167 +435,11 @@ function BoardView({
     if (me.board) onMeChange({ ...me, board: { ...me.board, name: next } });
   };
 
-  return (
-    <div className="board-page">
-      <header className="board-bar">
-        <a className="brand" href="/">
-          Mirro
-        </a>
-        <BoardTitle name={name} canRename={me.canEdit && token === COOKIE_SESSION_TOKEN} onRename={rename} />
-        <span className="spacer" />
-        {session && <ConnectionBadge session={session} />}
-        <span className="you" title="You">
-          <Avatar name={me.user.name} color={me.user.color} />
-          <span className="you-name">
-            {me.user.name} <span className="muted">· {me.role}</span>
-          </span>
-        </span>
-        {!me.canEdit && <span className="badge">Read-only</span>}
-        {session && <Participants session={session} presence={presence} />}
-        <button
-          type="button"
-          className="button compact"
-          aria-pressed={aiOpen}
-          onClick={() => setPanel((open) => (open === 'ai' ? null : 'ai'))}
-          data-testid="ai-button"
-        >
-          AI
-        </button>
-        <button
-          type="button"
-          className="button compact"
-          aria-pressed={panel === 'comments'}
-          onClick={() => setPanel((open) => (open === 'comments' ? null : 'comments'))}
-          data-testid="comments-button"
-        >
-          Comments
-        </button>
-        {comments && <NotificationsButton store={comments} boardId={boardId} onOpen={openNotification} />}
-        <button
-          type="button"
-          className="button compact bar-more-toggle"
-          aria-expanded={moreOpen}
-          aria-controls="bar-secondary"
-          onClick={() => setMoreOpen((open) => !open)}
-        >
-          More
-        </button>
-        {/* On phones these fold behind "More"; elsewhere they sit in the bar like the rest. */}
-        <div id="bar-secondary" className={`bar-secondary${moreOpen ? ' open' : ''}`}>
-          {session && presence && <BringEveryone session={session} presence={presence} />}
-          {me.canEdit && (
-            <button
-              type="button"
-              className="button compact"
-              onClick={() => setTemplates(true)}
-              disabled={!canvas}
-              data-testid="templates-button"
-            >
-              Templates
-            </button>
-          )}
-          {me.canEdit && !guidedState && (
-            <button
-              type="button"
-              className="button compact"
-              onClick={() => setStartingSession(true)}
-              disabled={!guided}
-              data-testid="session-button"
-              title="Run a guided session: a retro, a brainstorm or a design review"
-            >
-              Session
-            </button>
-          )}
-          <button type="button" className="button compact" onClick={() => setHistory(true)}>
-            History
-          </button>
-          <button
-            type="button"
-            className="button compact"
-            onClick={() => setExporting(true)}
-            disabled={!canvas}
-            data-testid="export-button"
-          >
-            Export
-          </button>
-          {me.canManage && !me.board?.isEval && (
-            <button type="button" className="button primary compact" onClick={() => setSharing(true)}>
-              Share
-            </button>
-          )}
-        </div>
-      </header>
-      {guided && session && canvas && (
-        <AgendaBar
-          store={guided}
-          session={session}
-          canEdit={me.canEdit}
-          notesOpen={notesOpen}
-          onToggleNotes={() => setNotesHiddenFor(notesOpen ? (guidedState?.id ?? null) : null)}
-          revealViewport={() => canvas.view.visibleWorld()}
-          onGroup={clusterWithAi}
-          onSummary={(objectIds) => startAi({ kind: 'summary', objectIds })}
-        />
-      )}
-
-      <main className="board-stage">
-        <h1 className="visually-hidden">{name}</h1>
-        {session && (
-          <BoardCanvas
-            session={session}
-            canEdit={me.canEdit}
-            userId={me.user.id}
-            onReady={setCanvas}
-            onCluster={me.canEdit ? clusterWithAi : undefined}
-            onTemplates={me.canEdit ? () => setTemplates(true) : undefined}
-          />
-        )}
-        {presence && canvas && <PresenceOverlay features={presence} canvas={canvas} />}
-        {guided && session && canvas && (
-          <VoteChips store={guided} session={session} canvas={canvas} canVote={me.canEdit} />
-        )}
-        {guided && me.canEdit && notesOpen && guidedState?.step === 'write' && (
-          <PrivateNotes store={guided} onClose={() => setNotesHiddenFor(guidedState.id)} />
-        )}
-        {session && comments && canvas && (
-          <CommentPins store={comments} session={session} canvas={canvas} onOpen={openThread} />
-        )}
-        {session && comments && panel === 'comments' && (
-          <CommentsPanel
-            store={comments}
-            session={session}
-            canvas={canvas}
-            me={me.user}
-            canComment={me.canComment}
-            canModerate={me.canManage}
-            canEdit={me.canEdit}
-            focusThreadId={focusThreadId}
-            onShowThread={showThread}
-            onFixApplied={(batchId, label) => {
-              // Applied from here: it is this person's latest action, so Ctrl+Z undoes it (section 6).
-              session.history.addAiBatch(batchId);
-              setNotice(`Added “${label}”. Undo it with Undo fix, Ctrl+Z or the AI panel.`);
-            }}
-            onUndoFix={(batchId) => {
-              if (!session.history.undoAi(batchId)) setNotice('That fix was already undone.');
-            }}
-            onClose={() => setPanel(null)}
-          />
-        )}
-        {panel === 'catch-up' && (
-          <CatchUpPanel
-            info={catchUp.info}
-            onShowObject={showObject}
-            onShowArea={(item) =>
-              canvas?.view.showBounds(
-                { minX: item.x, minY: item.y, maxX: item.x + item.w, maxY: item.y + item.h },
-                coveredByPanel(),
-              )
-            }
-            onClose={() => setPanel(null)}
-          />
-        )}
-        {session && aiJobs && aiOpen && (
+  /** What the side panel shows, if anything (one panel at a time; its button in the top bar shows it is open). */
+  const sidePanel = (() => {
+    switch (panel) {
+      case 'ai':
+        return session && aiJobs ? (
           <AiPanel
             jobs={aiJobs}
             session={session}
@@ -621,47 +476,244 @@ function BoardView({
             }}
             onClose={() => setPanel(null)}
           />
-        )}
-        <div className="toast-stack">
-          {comments && <NotificationToast store={comments} boardId={boardId} onOpen={openNotification} />}
-          {aiJobs && (
-            <AiToast
-              jobs={aiJobs}
-              userId={me.user.id}
-              canEdit={me.canEdit}
-              onShow={showAiResult}
-              onUndo={undoAiChange}
-              onOpenPanel={() => setPanel('ai')}
-              onShowFindings={() => setPanel('comments')}
+        ) : null;
+      case 'comments':
+        return session && comments ? (
+          <CommentsPanel
+            store={comments}
+            session={session}
+            canvas={canvas}
+            me={me.user}
+            canComment={me.canComment}
+            canModerate={me.canManage}
+            canEdit={me.canEdit}
+            focusThreadId={focusThreadId}
+            onShowThread={showThread}
+            onFixApplied={(batchId, label) => {
+              // Applied from here: it is this person's latest action, so Ctrl+Z undoes it (section 6).
+              session.history.addAiBatch(batchId);
+              setNotice(`Added “${label}”. Undo it with Undo fix, Ctrl+Z or the AI panel.`);
+            }}
+            onUndoFix={(batchId) => {
+              if (!session.history.undoAi(batchId)) setNotice('That fix was already undone.');
+            }}
+            onClose={() => setPanel(null)}
+          />
+        ) : null;
+      case 'notifications':
+        return comments ? (
+          <NotificationsPanel
+            store={comments}
+            boardId={boardId}
+            onOpen={openNotification}
+            onClose={() => setPanel(null)}
+          />
+        ) : null;
+      case 'catch-up':
+        return (
+          <CatchUpPanel
+            info={catchUp.info}
+            onShowObject={showObject}
+            onShowArea={(item) =>
+              canvas?.view.showBounds(
+                { minX: item.x, minY: item.y, maxX: item.x + item.w, maxY: item.y + item.h },
+                coveredByPanel(),
+              )
+            }
+            onClose={() => setPanel(null)}
+          />
+        );
+      case 'templates':
+        return <TemplatesDialog onApply={addTemplate} onClose={() => setPanel(null)} />;
+      case 'session':
+        return guided ? (
+          <StartSessionDialog onStart={(kind, votes) => guided.start(kind, votes)} onClose={() => setPanel(null)} />
+        ) : null;
+      case 'history':
+        return (
+          <HistoryPanel
+            boardId={boardId}
+            token={apiToken}
+            canEdit={me.canEdit}
+            onCatchUp={openCatchUp}
+            onClose={() => setPanel(null)}
+          />
+        );
+      default:
+        return null;
+    }
+  })();
+
+  /** A top-bar button that opens a side panel (and shows when it is the one open). */
+  const panelButton = (
+    id: Panel,
+    label: string,
+    icon: React.ReactNode,
+    extra: { tooltip?: string; testId?: string; disabled?: boolean; ai?: boolean } = {},
+  ) => (
+    <button
+      type="button"
+      className={`button compact bar-button${extra.ai ? ' ai-accent' : ''}`}
+      aria-pressed={panel === id}
+      onClick={() => togglePanel(id)}
+      disabled={extra.disabled}
+      data-testid={extra.testId}
+      data-tooltip={extra.tooltip ?? label}
+    >
+      {icon}
+      <span className="bar-label">{label}</span>
+    </button>
+  );
+
+  return (
+    <div className="board-page">
+      <header className="board-bar">
+        <div className="bar-start">
+          <a className="brand" href="/">
+            <LogoMark />
+            <span className="brand-name">Mirro</span>
+          </a>
+          <BoardTitle name={name} canRename={me.canEdit && token === COOKIE_SESSION_TOKEN} onRename={rename} />
+          {session && <ConnectionBadge session={session} />}
+          {!me.canEdit && <span className="badge">Read-only</span>}
+        </div>
+        <div className="bar-end">
+          {session && <Participants session={session} presence={presence} />}
+          {session && presence && <BringEveryone session={session} presence={presence} />}
+          <span className="you" title="You">
+            <Avatar name={me.user.name} color={me.user.color} />
+            <span className="you-name">
+              {me.user.name} <span className="muted you-role">· {me.role}</span>
+            </span>
+          </span>
+          <span className="bar-divider" aria-hidden="true" />
+          {panelButton('ai', 'AI', <SparklesIcon />, { tooltip: 'AI facilitator', testId: 'ai-button', ai: true })}
+          {panelButton('comments', 'Comments', <CommentIcon />, { testId: 'comments-button' })}
+          {comments && (
+            <NotificationsBell
+              store={comments}
+              open={panel === 'notifications'}
+              onToggle={() => togglePanel('notifications')}
             />
           )}
-          {notice && <AiNotice text={notice} onDone={clearNotice} />}
-          {catchUp.info && !catchUpSeen && (
-            <CatchUpToast info={catchUp.info} onOpen={openCatchUp} onDismiss={() => setCatchUpSeen(true)} />
-          )}
+          <button
+            type="button"
+            className="icon-button bar-more-toggle"
+            aria-expanded={moreOpen}
+            aria-controls="bar-secondary"
+            aria-label="More"
+            onClick={() => setMoreOpen((open) => !open)}
+          >
+            <MoreIcon />
+          </button>
+          {/* On phones these fold behind "More"; elsewhere they sit in the bar like the rest. */}
+          <div id="bar-secondary" className={`bar-secondary${moreOpen ? ' open' : ''}`}>
+            {me.canEdit &&
+              panelButton('templates', 'Templates', <TemplateIcon />, {
+                testId: 'templates-button',
+                disabled: !canvas,
+              })}
+            {me.canEdit &&
+              !guidedState &&
+              panelButton('session', 'Session', <SessionIcon />, {
+                tooltip: 'Guided session: retro, brainstorm or design review',
+                testId: 'session-button',
+                disabled: !guided,
+              })}
+            {panelButton('history', 'History', <HistoryIcon />, { tooltip: 'Version history' })}
+            <span className="bar-divider bar-actions-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className="button compact bar-button bar-action"
+              onClick={() => setExporting(true)}
+              disabled={!canvas}
+              data-testid="export-button"
+              data-tooltip="Export as PNG, SVG or PDF"
+              data-tooltip-align="end"
+            >
+              <ExportIcon />
+              <span className="bar-label wide-only">Export</span>
+            </button>
+            {me.canManage && !me.board?.isEval && (
+              <button
+                type="button"
+                className="button primary compact bar-button bar-action"
+                onClick={() => setSharing(true)}
+                data-tooltip="Share links and members"
+                data-tooltip-align="end"
+              >
+                <ShareIcon />
+                <span className="bar-label wide-only">Share</span>
+              </button>
+            )}
+          </div>
+          <span className="bar-theme">
+            <ThemeToggle />
+          </span>
         </div>
-      </main>
+      </header>
+      {guided && session && canvas && (
+        <AgendaBar
+          store={guided}
+          session={session}
+          canEdit={me.canEdit}
+          notesOpen={notesOpen}
+          onToggleNotes={() => setNotesHiddenFor(notesOpen ? (guidedState?.id ?? null) : null)}
+          revealViewport={() => canvas.view.visibleWorld()}
+          onGroup={clusterWithAi}
+          onSummary={(objectIds) => startAi({ kind: 'summary', objectIds })}
+        />
+      )}
+
+      <div className="board-body">
+        <main className="board-stage">
+          <h1 className="visually-hidden">{name}</h1>
+          {session && (
+            <BoardCanvas
+              session={session}
+              canEdit={me.canEdit}
+              userId={me.user.id}
+              onReady={setCanvas}
+              onCluster={me.canEdit ? clusterWithAi : undefined}
+              onTemplates={me.canEdit ? () => setPanel('templates') : undefined}
+            />
+          )}
+          {presence && canvas && <PresenceOverlay features={presence} canvas={canvas} />}
+          {guided && session && canvas && (
+            <VoteChips store={guided} session={session} canvas={canvas} canVote={me.canEdit} />
+          )}
+          {guided && me.canEdit && notesOpen && guidedState?.step === 'write' && (
+            <PrivateNotes store={guided} onClose={() => setNotesHiddenFor(guidedState.id)} />
+          )}
+          {session && comments && canvas && (
+            <CommentPins store={comments} session={session} canvas={canvas} onOpen={openThread} />
+          )}
+          <div className="toast-stack">
+            {comments && <NotificationToast store={comments} boardId={boardId} onOpen={openNotification} />}
+            {aiJobs && (
+              <AiToast
+                jobs={aiJobs}
+                userId={me.user.id}
+                canEdit={me.canEdit}
+                onShow={showAiResult}
+                onUndo={undoAiChange}
+                onOpenPanel={() => setPanel('ai')}
+                onShowFindings={() => setPanel('comments')}
+              />
+            )}
+            {notice && <AiNotice text={notice} onDone={clearNotice} />}
+            {catchUp.info && !catchUpSeen && (
+              <CatchUpToast info={catchUp.info} onOpen={openCatchUp} onDismiss={() => setCatchUpSeen(true)} />
+            )}
+          </div>
+        </main>
+        {sidePanel && <Sidebar>{sidePanel}</Sidebar>}
+      </div>
 
       <ul ref={listRef} className="visually-hidden" aria-label="Objects on this board" data-testid="board-objects" />
       {sharing && <SharePanel boardId={boardId} onClose={() => setSharing(false)} />}
-      {templates && <TemplatesDialog onApply={addTemplate} onClose={() => setTemplates(false)} />}
-      {startingSession && guided && (
-        <StartSessionDialog
-          onStart={(kind, votes) => guided.start(kind, votes)}
-          onClose={() => setStartingSession(false)}
-        />
-      )}
       {exporting && session && canvas && (
         <ExportDialog session={session} canvas={canvas} boardName={name} onClose={() => setExporting(false)} />
-      )}
-      {history && (
-        <HistoryPanel
-          boardId={boardId}
-          token={apiToken}
-          canEdit={me.canEdit}
-          onCatchUp={openCatchUp}
-          onClose={() => setHistory(false)}
-        />
       )}
       {session && snapshot?.rejected && (
         <RefusedChanges
@@ -752,11 +804,14 @@ export function RenameInput({
 }
 
 /** How much of the canvas the open AI panel hides: on the right (beside it), or at the bottom (phone sheet). */
-/** How much of the canvas the open side panel (AI, comments, catch up) covers, so what is shown stays in sight. */
+/** How much of the canvas the side panel covers (only as a phone's bottom sheet), so what is shown stays in sight. */
 function coveredByPanel(): { right?: number; bottom?: number } {
-  const panel = document.querySelector('.side-panel')?.getBoundingClientRect();
+  const panel = document.querySelector('[data-testid="sidebar"]')?.getBoundingClientRect();
   const canvas = document.querySelector('[data-testid="canvas"]')?.getBoundingClientRect();
   if (!panel || !canvas) return {};
+  const overlapX = Math.min(panel.right, canvas.right) - Math.max(panel.left, canvas.left);
+  const overlapY = Math.min(panel.bottom, canvas.bottom) - Math.max(panel.top, canvas.top);
+  if (overlapX <= 0 || overlapY <= 0) return {}; // docked beside the canvas
   const sheet = panel.left - canvas.left < canvas.width / 4;
   return sheet ? { bottom: canvas.bottom - panel.top + 16 } : { right: canvas.right - panel.left + 16 };
 }
@@ -774,6 +829,9 @@ function cachedMe(boardId: string): Me | null {
 }
 
 const noSubscription = () => () => undefined;
+
+/** The side panels; one is open at a time. */
+type Panel = 'ai' | 'comments' | 'notifications' | 'catch-up' | 'templates' | 'session' | 'history';
 
 /** These objects and the frames they are in (to show notes with their column titles). */
 function withFrames(doc: BoardSession['doc'], ids: string[]): string[] {
@@ -897,12 +955,13 @@ function BringEveryone({ session, presence }: { session: BoardSession; presence:
   return (
     <button
       type="button"
-      className="button compact"
+      className="button compact bar-button"
       onClick={() => presence.bringEveryone()}
       data-testid="bring-everyone"
-      title="Everyone else here follows this view until they move"
+      data-tooltip="Everyone else here follows this view until they move"
     >
-      Bring everyone
+      <GatherIcon />
+      <span className="bar-label wide-only">Bring everyone</span>
     </button>
   );
 }

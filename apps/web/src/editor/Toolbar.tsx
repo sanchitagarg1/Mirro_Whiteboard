@@ -183,7 +183,7 @@ export function Toolbar({
             className="tool-button"
             aria-pressed={tool === entry.tool}
             aria-label={`${entry.label} (${entry.key})`}
-            title={`${entry.label} (${entry.key})`}
+            data-tooltip={`${entry.label} (${entry.key})`}
             data-tool={entry.tool}
             onClick={() => ui.setState({ tool: entry.tool })}
           >
@@ -202,7 +202,7 @@ export function Toolbar({
                 className="swatch"
                 aria-pressed={color === name}
                 aria-label={`Colour ${name}`}
-                title={selected > 0 ? `Make the selection ${name}` : `New sticky notes: ${name}`}
+                data-tooltip={selected > 0 ? `Make the selection ${name}` : `New sticky notes: ${name}`}
                 // Both theme colours; the stylesheet picks one, so a theme switch needs no re-render.
                 style={
                   {
@@ -221,7 +221,7 @@ export function Toolbar({
               disabled={!canUndo}
               onClick={() => editor.undo()}
               aria-label="Undo (Ctrl Z)"
-              title="Undo (Ctrl Z)"
+              data-tooltip="Undo (Ctrl Z)"
             >
               <Icon>
                 <path d="M7 5L3.5 8.5 7 12M4 8.5h7.5a4.5 4.5 0 010 9H9" />
@@ -233,7 +233,7 @@ export function Toolbar({
               disabled={!canRedo}
               onClick={() => editor.redo()}
               aria-label="Redo (Ctrl Shift Z)"
-              title="Redo (Ctrl Shift Z)"
+              data-tooltip="Redo (Ctrl Shift Z)"
             >
               <Icon>
                 <path d="M13 5l3.5 3.5L13 12M16 8.5H8.5a4.5 4.5 0 000 9H11" />
@@ -247,7 +247,7 @@ export function Toolbar({
               disabled={selected === 0}
               onClick={() => editor.reorder('front')}
               aria-label="Bring to front (])"
-              title="Bring to front (])"
+              data-tooltip="Bring to front (])"
             >
               <Icon>
                 <rect x="7.5" y="7.5" width="9" height="9" rx="1" fill="currentColor" />
@@ -260,7 +260,7 @@ export function Toolbar({
               disabled={selected === 0}
               onClick={() => editor.reorder('back')}
               aria-label="Send to back ([)"
-              title="Send to back ([)"
+              data-tooltip="Send to back ([)"
             >
               <Icon>
                 <rect x="3.5" y="3.5" width="9" height="9" rx="1" fill="currentColor" />
@@ -273,7 +273,7 @@ export function Toolbar({
               disabled={selected === 0}
               onClick={() => editor.deleteSelection()}
               aria-label="Delete (Del)"
-              title="Delete (Del)"
+              data-tooltip="Delete (Del)"
             >
               <Icon>
                 <path d="M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10" />
@@ -286,7 +286,7 @@ export function Toolbar({
                 type="button"
                 className="tool-button text-button"
                 onClick={() => onCluster(selectedStickyIds(session, ui.getState().selection))}
-                title={`Group the ${selectedStickies} selected sticky notes into themes with the AI`}
+                data-tooltip={`Group the ${selectedStickies} selected sticky notes into themes with the AI`}
                 data-testid="cluster-selection"
               >
                 Cluster with AI
@@ -306,7 +306,7 @@ export function Toolbar({
                     disabled={distribute && selected < 3}
                     onClick={() => editor.align(entry.mode)}
                     aria-label={`${entry.label} (${entry.keys})`}
-                    title={`${entry.label} (${entry.keys})${distribute ? ', three or more objects' : ''}`}
+                    data-tooltip={`${entry.label} (${entry.keys})${distribute ? ', three or more objects' : ''}`}
                   >
                     <Icon>{entry.icon}</Icon>
                   </button>

@@ -20,6 +20,7 @@ import {
 } from '@mirro/shared';
 import RBush from 'rbush';
 import type * as Y from 'yjs';
+import { currentTheme, subscribeTheme, themeColor } from '../lib/theme';
 import {
   type Camera,
   centeredOnOrigin,
@@ -155,15 +156,15 @@ export class CanvasView {
       cursors: this.context('cursors'),
     };
 
-    const dark = window.matchMedia('(prefers-color-scheme: dark)');
-    this.theme = dark.matches ? 'dark' : 'light';
-    const onTheme = () => {
-      this.theme = dark.matches ? 'dark' : 'light';
-      this.gridPattern = null;
-      this.invalidate('scene', 'cursors');
-    };
-    dark.addEventListener('change', onTheme);
-    this.cleanups.push(() => dark.removeEventListener('change', onTheme));
+    // The app's theme (the toggle in the top bar), not the system's: the canvas matches the page around it.
+    this.theme = currentTheme();
+    this.cleanups.push(
+      subscribeTheme(() => {
+        this.theme = currentTheme();
+        this.gridPattern = null;
+        this.invalidate('scene', 'cursors');
+      }),
+    );
 
     // Objects first, then the size: a document that is already complete (a version preview) fits its content at once.
     this.loadAll();
@@ -723,8 +724,12 @@ export class CanvasView {
       canvas.height = tile;
       const tileCtx = canvas.getContext('2d');
       if (!tileCtx) return;
-      tileCtx.fillStyle = this.theme === 'dark' ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.13)';
-      tileCtx.fillRect(0, 0, Math.max(1, this.dpr * 1.5), Math.max(1, this.dpr * 1.5));
+      // A round dot in the theme's dot colour (--canvas-dot).
+      tileCtx.fillStyle = themeColor('--canvas-dot', 'rgba(148, 163, 184, 0.16)');
+      const radius = Math.max(0.75, this.dpr * 0.95);
+      tileCtx.beginPath();
+      tileCtx.arc(radius, radius, radius, 0, Math.PI * 2);
+      tileCtx.fill();
       const pattern = ctx.createPattern(canvas, 'repeat');
       if (!pattern) return;
       this.gridPattern = Object.assign(pattern, { tileSize: tile });

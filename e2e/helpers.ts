@@ -61,6 +61,11 @@ export async function textOf(request: APIRequestContext, session: Session, id: s
   return (await objects(request, session)).find((object) => object.id === id)?.text;
 }
 
+/** Opens pages of this context in the light theme (the app is dark unless the browser chose light). */
+export async function useLightTheme(page: Page) {
+  await page.addInitScript(() => window.localStorage.setItem('mirro.theme', 'light'));
+}
+
 export async function openBoard(page: Page, session: Session, token: string) {
   await page.goto(`/board/${session.board_id}#token=${token}`);
   await expect(page.locator('[role="status"][data-state="live"]')).toBeVisible();

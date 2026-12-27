@@ -1,4 +1,5 @@
 import { type Bounds, itemBounds, type Point, paintFor, unionBounds } from '@mirro/shared';
+import { subscribeTheme, themeColor } from '../lib/theme';
 import { visibleBounds } from './camera';
 import type { CanvasView } from './canvas-view';
 
@@ -43,7 +44,12 @@ export class Minimap {
     private readonly view: CanvasView,
     private readonly canvas: HTMLCanvasElement,
   ) {
-    this.cleanups.push(view.subscribeCamera(this.schedule), view.onObjectsChanged(this.schedule));
+    // Redrawn when the view moves, objects change, or the theme (the top bar's toggle) changes.
+    this.cleanups.push(
+      view.subscribeCamera(this.schedule),
+      view.onObjectsChanged(this.schedule),
+      subscribeTheme(this.schedule),
+    );
     const listen = <K extends keyof HTMLElementEventMap>(type: K, handler: (event: HTMLElementEventMap[K]) => void) => {
       canvas.addEventListener(type, handler);
       this.cleanups.push(() => canvas.removeEventListener(type, handler));
@@ -133,13 +139,18 @@ export class Minimap {
 
     const theme = this.view.getTheme();
     const transform = minimapTransform(this.area(), width, height);
-    const shapeFill = theme === 'dark' ? 'rgba(231,235,233,0.35)' : 'rgba(29,35,33,0.25)';
+    // Shapes, frames and lines in the theme's muted text colour, faint; stickies in their own colour.
+    const shapeFill = themeColor('--text-muted', '#64748b');
+    const faint = (sticky: boolean) => {
+      ctx.globalAlpha = sticky ? 1 : 0.55;
+    };
     let drawn = 0;
     for (const item of this.view.getItems()) {
       drawn++;
       if (item.kind === 'connector') {
         const a = transform.toMap(item.from);
         const b = transform.toMap(item.to);
+        faint(false);
         ctx.strokeStyle = shapeFill;
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -157,23 +168,26 @@ export class Minimap {
       const w = Math.max(b.x - a.x, 1);
       const h = Math.max(b.y - a.y, 1);
       if (item.kind === 'frame') {
+        faint(false);
         ctx.strokeStyle = shapeFill;
         ctx.lineWidth = 1;
         ctx.strokeRect(a.x, a.y, w, h);
       } else {
+        faint(item.shape === 'sticky');
         ctx.fillStyle = item.shape === 'sticky' ? paintFor(item.color, 'sticky', theme).fill : shapeFill;
         ctx.fillRect(a.x, a.y, w, h);
       }
     }
 
+    ctx.globalAlpha = 1;
+
     // The current view.
     const visible = visibleBounds(this.view.getCamera(), this.view.getViewport());
     const a = transform.toMap({ x: visible.minX, y: visible.minY });
     const b = transform.toMap({ x: visible.maxX, y: visible.maxY });
-    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#1f7a5c';
-    ctx.fillStyle = `${accent}22`;
+    ctx.fillStyle = themeColor('--accent-primary-soft', 'rgba(99, 102, 241, 0.16)');
     ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
-    ctx.strokeStyle = accent;
+    ctx.strokeStyle = themeColor('--accent-primary', '#6366f1');
     ctx.lineWidth = 1.5;
     ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
     canvas.dataset.drawn = String(drawn); // a test hook, like the main canvas's data-rendered

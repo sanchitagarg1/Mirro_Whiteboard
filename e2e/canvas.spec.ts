@@ -1,4 +1,5 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
+import { useLightTheme } from './helpers';
 
 /**
  * The canvas renderer (section 7) in a real browser. The canvas element exposes its camera and what it drew as data
@@ -38,6 +39,7 @@ async function cameraOf(page: Page) {
 }
 
 test('draws objects created through the API, with the right colour where a sticky is', async ({ page, request }) => {
+  await useLightTheme(page);
   const session = await newSession(request);
   await addObject(request, session, { type: 'sticky', x: 0, y: 0, w: 200, h: 200, text: 'Blue note', color: 'blue' });
   await addObject(request, session, { type: 'rect', x: 400, y: 0, w: 100, h: 100, text: 'Box' });
@@ -153,6 +155,7 @@ test('an object added while the board is open is drawn at once', async ({ page, 
 });
 
 test('panning reuses a drawn scene, and any change to an object still shows at once', async ({ page, request }) => {
+  await useLightTheme(page);
   const session = await newSession(request);
   const id = await addObject(request, session, { type: 'sticky', x: 0, y: 0, w: 200, h: 200, text: '', color: 'blue' });
   await addObject(request, session, { type: 'rect', x: 600, y: 400, w: 100, h: 100, text: '' });

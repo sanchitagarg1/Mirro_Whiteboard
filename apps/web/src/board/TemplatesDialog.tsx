@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 /** Templates (section 2, good to have): a retrospective and a user journey, added near the view. */
 export function TemplatesDialog({ onApply, onClose }: { onApply: (id: TemplateId) => void; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => dialog.current?.showModal(), []);
+  useEffect(() => dialog.current?.show(), []); // in the side panel, beside the board (not modal)
   return (
     <dialog
       ref={dialog}

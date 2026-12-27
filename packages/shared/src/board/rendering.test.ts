@@ -132,8 +132,8 @@ describe('paintFor', () => {
     expect(paintFor(null, 'sticky', 'light').fill).toBe('#fff1a8'); // stickies default to yellow
     expect(paintFor('blue', 'sticky', 'dark').fill).not.toBe(paintFor('blue', 'sticky', 'light').fill);
     expect(paintFor(null, 'shape', 'light').fill).toBe('transparent');
-    expect(paintFor('#000000', 'sticky', 'light').text).toBe('#f5f7f6');
-    expect(paintFor('#ffffff', 'sticky', 'light').text).toBe('#1d2321');
+    expect(paintFor('#000000', 'sticky', 'light').text).toBe('#f8fafc');
+    expect(paintFor('#ffffff', 'sticky', 'light').text).toBe('#0f172a');
     expect(paintFor('not-a-colour', 'sticky', 'light').fill).toBe('#fff1a8');
   });
 });

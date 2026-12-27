@@ -43,7 +43,7 @@ test('a viewer exports the whole board as PNG, SVG (text escaped) and PDF', asyn
   expect(text).toContain('<ellipse');
   expect(text).toContain('>Database<');
   expect(text).toContain('>stores</text>');
-  expect(text).toContain('fill="#151918"'); // the dark background
+  expect(text).toContain('fill="#0b0f17"'); // the dark background
 
   const pdf = await exportAs(page, 'PDF');
   expect(pdf.name).toBe('eval-board.pdf');
