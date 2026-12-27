@@ -106,7 +106,7 @@ sequenceDiagram
   M-->>W: labels and alias groups
   W->>A: submit result (heartbeats keep the lease meanwhile)
   A->>A: Zod check, re-check requester's role, save a version
-  A->>A: make every id and coordinate; apply objects + aiBatches[jobId] in ONE transaction
+  A->>A: make every id and coordinate, then apply objects and aiBatches[jobId] in ONE transaction
   A->>P: stored before the job is marked done
   A-->>U: Yjs update + "done"
   A-->>O: same update: everyone sees the frames
