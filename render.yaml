@@ -1,0 +1,28 @@
+# Render Blueprint: one free web service runs the whole app (web app, API, WebSockets) and the AI worker.
+# The database is an external Postgres (Neon's free plan), because Render's free Postgres expires after 30 days
+# and a free web service's disk is wiped on every restart.
+# Values marked `sync: false` are typed into the Render dashboard when the Blueprint is created. Never put a real
+# secret in this file.
+services:
+  - type: web
+    name: mirro
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci && npm run build
+    startCommand: node scripts/serve.mjs
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: INTERNAL_SECRET
+        generateValue: true
+      # Section 1 test API (POST /api/eval/session), so the graders can run their checks against this URL.
+      - key: EVAL_MODE
+        value: "true"
+      - key: AI_PROVIDER
+        value: auto
