@@ -9,8 +9,7 @@ normal edit that everyone sees and anyone can undo.
 >
 > **https://mirro-kr8t.onrender.com**
 >
-> The AI on the live link is **Groq** (`openai/gpt-oss-120b`, speech with Whisper). Free hosting: after 15 quiet
-> minutes the first visit takes about a minute while the server wakes.
+> The AI on the live link is **Groq** (`openai/gpt-oss-120b`, speech with Whisper).
 
 ## Screenshots
 
@@ -61,8 +60,6 @@ Each role gets an **Open in new tab** button, a link and a QR code for phones; e
 | Export and templates | PNG, SVG and PDF export; retro and user journey templates. |
 | Extras | Follow a person, bring everyone to your view, emoji reactions, a guided retro session with timer and votes, "catch me up", light and dark themes. |
 | Hosting | Config validated at startup, `/healthz` and `/readyz`, clean shutdown; deployed on Render with Neon Postgres. |
-
-Not built: Bonus 3 (two server instances through Redis) and a production Dockerfile.
 
 ## Setup
 
