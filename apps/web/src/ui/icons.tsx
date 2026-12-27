@@ -93,7 +93,7 @@ export const MoreIcon = () => (
   </Icon>
 );
 
-/** The brand mark: an indigo tile with a mirrored "M". */
+/** The brand mark: a petrol-teal tile with a mirrored "M". */
 export const LogoMark = () => (
   <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false" className="logo-mark">
     <rect width="24" height="24" rx="7" fill="var(--accent-primary)" />

@@ -544,7 +544,7 @@ function BoardView({
     }
   })();
 
-  /** A top-bar button that opens a side panel (and shows when it is the one open). */
+  /** A button in the floating panel dock: opens its side panel, closes it when it is the one open (step 47). */
   const panelButton = (
     id: Panel,
     label: string,
@@ -553,15 +553,16 @@ function BoardView({
   ) => (
     <button
       type="button"
-      className={`button compact bar-button${extra.ai ? ' ai-accent' : ''}`}
+      className={`dock-button${extra.ai ? ' ai-accent' : ''}`}
       aria-pressed={panel === id}
       onClick={() => togglePanel(id)}
       disabled={extra.disabled}
       data-testid={extra.testId}
-      data-tooltip={extra.tooltip ?? label}
+      data-tooltip={extra.tooltip}
+      data-tooltip-side={extra.tooltip ? 'left' : undefined}
     >
       {icon}
-      <span className="bar-label">{label}</span>
+      <span className="dock-label">{label}</span>
     </button>
   );
 
@@ -581,14 +582,12 @@ function BoardView({
           {session && <Participants session={session} presence={presence} />}
           {session && presence && <BringEveryone session={session} presence={presence} />}
           <span className="you" title="You">
-            <Avatar name={me.user.name} color={me.user.color} />
+            {/* Your own pill is ochre (step 46); others keep their presence colour, which matches their cursor. */}
+            <Avatar name={me.user.name} color="var(--accent-warm)" />
             <span className="you-name">
               {me.user.name} <span className="muted you-role">· {me.role}</span>
             </span>
           </span>
-          <span className="bar-divider" aria-hidden="true" />
-          {panelButton('ai', 'AI', <SparklesIcon />, { tooltip: 'AI facilitator', testId: 'ai-button', ai: true })}
-          {panelButton('comments', 'Comments', <CommentIcon />, { testId: 'comments-button' })}
           {comments && (
             <NotificationsBell
               store={comments}
@@ -608,19 +607,6 @@ function BoardView({
           </button>
           {/* On phones these fold behind "More"; elsewhere they sit in the bar like the rest. */}
           <div id="bar-secondary" className={`bar-secondary${moreOpen ? ' open' : ''}`}>
-            {me.canEdit &&
-              panelButton('templates', 'Templates', <TemplateIcon />, {
-                testId: 'templates-button',
-                disabled: !canvas,
-              })}
-            {me.canEdit &&
-              !guidedState &&
-              panelButton('session', 'Session', <SessionIcon />, {
-                tooltip: 'Guided session: retro, brainstorm or design review',
-                testId: 'session-button',
-                disabled: !guided,
-              })}
-            {panelButton('history', 'History', <HistoryIcon />, { tooltip: 'Version history' })}
             <span className="bar-divider bar-actions-divider" aria-hidden="true" />
             <button
               type="button"
@@ -678,6 +664,23 @@ function BoardView({
               onTemplates={me.canEdit ? () => setPanel('templates') : undefined}
             />
           )}
+          <nav className={`panel-dock${sidePanel ? ' beside-panel' : ''}`} aria-label="Panels" data-testid="panel-dock">
+            {panelButton('ai', 'AI', <SparklesIcon />, { tooltip: 'AI facilitator', testId: 'ai-button', ai: true })}
+            {panelButton('comments', 'Comments', <CommentIcon />, { testId: 'comments-button' })}
+            {me.canEdit &&
+              panelButton('templates', 'Templates', <TemplateIcon />, {
+                testId: 'templates-button',
+                disabled: !canvas,
+              })}
+            {me.canEdit &&
+              !guidedState &&
+              panelButton('session', 'Session', <SessionIcon />, {
+                tooltip: 'Guided session: retro, brainstorm or design review',
+                testId: 'session-button',
+                disabled: !guided,
+              })}
+            {panelButton('history', 'History', <HistoryIcon />, { tooltip: 'Version history' })}
+          </nav>
           {presence && canvas && <PresenceOverlay features={presence} canvas={canvas} />}
           {guided && session && canvas && (
             <VoteChips store={guided} session={session} canvas={canvas} canVote={me.canEdit} />

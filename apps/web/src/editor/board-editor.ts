@@ -745,7 +745,7 @@ export class BoardEditor implements InputHandler {
   // --- overlay -----------------------------------------------------------------------------------------------------
 
   private paintOverlay(ctx: CanvasRenderingContext2D, camera: Camera): void {
-    const accent = themeColor('--accent-primary', '#6366f1');
+    const accent = themeColor('--accent-primary', '#14535e');
     const screenRect = (b: { minX: number; minY: number; maxX: number; maxY: number }) => {
       const a = toScreen(camera, { x: b.minX, y: b.minY });
       const c = toScreen(camera, { x: b.maxX, y: b.maxY });

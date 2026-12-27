@@ -140,7 +140,7 @@ export class Minimap {
     const theme = this.view.getTheme();
     const transform = minimapTransform(this.area(), width, height);
     // Shapes, frames and lines in the theme's muted text colour, faint; stickies in their own colour.
-    const shapeFill = themeColor('--text-muted', '#64748b');
+    const shapeFill = themeColor('--text-muted', '#839b9f');
     const faint = (sticky: boolean) => {
       ctx.globalAlpha = sticky ? 1 : 0.55;
     };
@@ -185,9 +185,9 @@ export class Minimap {
     const visible = visibleBounds(this.view.getCamera(), this.view.getViewport());
     const a = transform.toMap({ x: visible.minX, y: visible.minY });
     const b = transform.toMap({ x: visible.maxX, y: visible.maxY });
-    ctx.fillStyle = themeColor('--accent-primary-soft', 'rgba(99, 102, 241, 0.16)');
+    ctx.fillStyle = themeColor('--accent-primary-soft', 'rgba(20, 83, 94, 0.1)');
     ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
-    ctx.strokeStyle = themeColor('--accent-primary', '#6366f1');
+    ctx.strokeStyle = themeColor('--accent-primary', '#14535e');
     ctx.lineWidth = 1.5;
     ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
     canvas.dataset.drawn = String(drawn); // a test hook, like the main canvas's data-rendered

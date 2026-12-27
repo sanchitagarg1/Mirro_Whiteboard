@@ -4,12 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark light" />
-    <!-- The colour theme before the first paint: dark unless this browser chose light (apps/web/src/lib/theme.ts). -->
+    <!-- The colour theme before the first paint: light unless this browser chose dark (apps/web/src/lib/theme.ts). -->
     <script>
       try {
-        document.documentElement.dataset.theme = localStorage.getItem('mirro.theme') === 'light' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = localStorage.getItem('mirro.theme') === 'dark' ? 'dark' : 'light';
       } catch {
-        document.documentElement.dataset.theme = 'dark';
+        document.documentElement.dataset.theme = 'light';
       }
     </script>
     <!-- Board links can carry a token in the query string: never send the page URL to other sites. -->

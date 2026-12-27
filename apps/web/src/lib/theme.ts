@@ -2,9 +2,9 @@ import type { Theme } from '@mirro/shared';
 import { preferences } from './storage';
 
 /**
- * The app's colour theme: dark unless this browser chose light. Kept in localStorage (a per-browser preference) and
+ * The app's colour theme: light unless this browser chose dark. Kept in localStorage (a per-browser preference) and
  * set on `<html data-theme>` so the stylesheet's tokens follow it; `index.html` applies the stored choice before the
- * first paint, so a light page never flashes dark. The canvas listens and repaints.
+ * first paint, so a dark page never flashes light. The canvas listens and repaints.
  */
 export const THEME_KEY = 'mirro.theme';
 const listeners = new Set<() => void>();
@@ -23,11 +23,11 @@ export function themeColor(token: string, fallback: string): string {
 }
 
 export function storedTheme(): Theme {
-  return preferences.get(THEME_KEY) === 'light' ? 'light' : 'dark';
+  return preferences.get(THEME_KEY) === 'dark' ? 'dark' : 'light';
 }
 
 export function currentTheme(): Theme {
-  return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+  return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
 }
 
 export function applyTheme(theme: Theme): void {

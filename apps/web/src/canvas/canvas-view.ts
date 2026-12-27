@@ -725,7 +725,7 @@ export class CanvasView {
       const tileCtx = canvas.getContext('2d');
       if (!tileCtx) return;
       // A round dot in the theme's dot colour (--canvas-dot).
-      tileCtx.fillStyle = themeColor('--canvas-dot', 'rgba(148, 163, 184, 0.16)');
+      tileCtx.fillStyle = themeColor('--canvas-dot', 'rgba(20, 83, 94, 0.16)');
       const radius = Math.max(0.75, this.dpr * 0.95);
       tileCtx.beginPath();
       tileCtx.arc(radius, radius, radius, 0, Math.PI * 2);
