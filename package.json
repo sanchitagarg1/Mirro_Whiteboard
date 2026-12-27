@@ -21,6 +21,7 @@
     "share": "node scripts/share.mjs",
     "smoke": "tsx scripts/smoke.ts",
     "perf": "tsx scripts/perf.ts",
+    "seed:demo": "tsx scripts/seed-demo.ts",
     "build": "npm run build --workspaces --if-present",
     "typecheck": "tsc --noEmit && npm run typecheck --workspaces --if-present",
     "lint": "biome check .",
