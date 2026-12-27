@@ -1,10 +1,19 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import { addObject, newSession, openBoard } from './helpers';
 
 /**
  * The redesign (steps 38-39, light by default since step 46): a light theme by default with a dark one a click away, remembered in this browser and
  * followed by the canvas; and every panel docked in one resizable side panel beside the canvas, never over it.
  */
+
+/**
+ * Waits for an element's CSS animations to finish. The side panel slides in from 24 px to the right over 180 ms; until
+ * then its box is shifted (CI read x 17 px too far right) and its width can read 399.9999 or 320.00006.
+ */
+const settled = (locator: Locator) =>
+  locator.evaluate((element) =>
+    Promise.all(element.getAnimations().map((animation) => animation.finished)).then(() => true),
+  );
 
 /** The canvas pixel at a board point. */
 async function pixelAt(page: Page, world: { x: number; y: number }) {
@@ -66,10 +75,11 @@ test('panels open docked beside the canvas, one at a time; the side panel resize
   await ai.click();
   await expect(ai).toHaveAttribute('aria-pressed', 'true');
   await expect(sidebar.getByTestId('ai-panel')).toBeVisible();
-  // Measured once its 180 ms slide-in has settled: mid-slide, a loaded machine can read 399.9999.
-  await expect.poll(async () => (await box(sidebar)).width).toBe(400);
+  // Measured once its slide-in has finished (see settled).
+  await settled(sidebar);
+  await expect.poll(async () => Math.round((await box(sidebar)).width)).toBe(400);
   const side = await box(sidebar);
-  await expect.poll(async () => (await box(canvas)).width).toBe(before.width - side.width);
+  await expect.poll(async () => Math.round((await box(canvas)).width)).toBe(Math.round(before.width - side.width));
   // The panel dock (step 47) floats just left of the open panel, never under it.
   const dock = page.getByTestId('panel-dock');
   const dockRight = async () => Math.round((await box(dock)).x + (await box(dock)).width);
@@ -114,7 +124,8 @@ test('panels open docked beside the canvas, one at a time; the side panel resize
   await page.reload();
   await page.getByRole('button', { name: 'History' }).click();
   await expect(sidebar.getByRole('dialog', { name: 'Version history' })).toBeVisible();
-  expect((await box(sidebar)).width).toBe(320);
+  await settled(sidebar);
+  expect(Math.round((await box(sidebar)).width)).toBe(320);
   await page.getByTestId('templates-button').click();
   await expect(sidebar.getByTestId('templates-dialog')).toBeVisible();
   await sidebar.getByRole('button', { name: 'Close' }).click();
@@ -159,6 +170,7 @@ for (const viewport of [
     // A panel opens beside it; the dock moves left of the panel and stays clear.
     await dock.getByRole('button', { name: 'AI' }).click();
     await expect(sidebar.getByTestId('ai-panel')).toBeVisible();
+    await settled(sidebar);
     await expect.poll(dockRight).toBe(Math.round((await box(sidebar)).x) - 16);
     await clear();
 

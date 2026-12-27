@@ -21,8 +21,9 @@ export default defineConfig({
   use: {
     baseURL: `http://127.0.0.1:${port}`,
     trace: 'retain-on-failure',
-    // A fake microphone (a tone) for the voice tests; a page still needs the 'microphone' permission to use it.
-    launchOptions: { args: ['--use-fake-device-for-media-stream'] },
+    // The voice tests make their own microphone in the page (see ai-voice.spec.ts) from WebAudio, which must play
+    // without waiting for a click. The browser's fake device stays as a fallback for anything else that asks.
+    launchOptions: { args: ['--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'] },
   },
   projects: [{ name: 'desktop', use: { ...devices['Desktop Chrome'], ...(channel ? { channel } : {}) } }],
   webServer: {

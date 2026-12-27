@@ -2,10 +2,36 @@ import { expect, type Page, test } from '@playwright/test';
 import { newSession, openBoard, otherPerson } from './helpers';
 
 /**
- * Bonus 2, "Voice to stickies" (section 6): record in the browser (a fake microphone here), transcribe on the server
+ * Bonus 2, "Voice to stickies" (section 6): record in the browser (a microphone made in the page), transcribe on the server
  * (the demo provider's labelled sample), split into ideas, preview, then add as stickies; a denied microphone is
  * explained. The ideas are only previewed by the person who recorded them.
  */
+/**
+ * The microphone the page gets. CI's Linux Chromium could not start its built-in fake device: both tests saw "The
+ * microphone could not be started" there, while they passed with Edge on Windows. So the page makes its own: a tone
+ * through WebAudio, recorded by the browser's real MediaRecorder. Denied, it rejects the way browsers do, with a
+ * NotAllowedError.
+ */
+const microphone = (page: Page, allowed: boolean) =>
+  page.addInitScript((allow) => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      if (!allow) throw new DOMException('Permission denied', 'NotAllowedError');
+      const audio = new AudioContext();
+      const tone = audio.createOscillator();
+      const output = audio.createMediaStreamDestination();
+      tone.connect(output);
+      tone.start();
+      // Kept reachable, and handed over only once the graph is rendering: a stream from a graph that had not started
+      // yet (its clock still at 0) recorded nothing in one run of three.
+      Object.assign(window, { testMicrophone: { audio, tone, output } });
+      await audio.resume();
+      const asked = performance.now();
+      while (audio.currentTime === 0 && performance.now() - asked < 3_000)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      return output.stream;
+    };
+  }, allowed);
+
 const stickyTexts = (page: Page) =>
   page
     .getByTestId('board-objects')
@@ -18,6 +44,7 @@ test('record, preview and edit the ideas, add them as stickies for everyone; Ctr
   const session = await newSession(request);
   const context = await browser.newContext({ permissions: ['microphone'] });
   const page = await context.newPage();
+  await microphone(page, true);
   const canvas = await openBoard(page, session, session.editor_token);
   const viewer = await otherPerson(browser, session, session.viewer_token);
 
@@ -65,6 +92,7 @@ test('a denied microphone is explained, with what to do', async ({ browser, requ
   const session = await newSession(request);
   const context = await browser.newContext({ permissions: [] });
   const page = await context.newPage();
+  await microphone(page, false);
   await openBoard(page, session, session.editor_token);
   await page.getByTestId('ai-button').click();
   await page.getByTestId('ai-tab-voice').click();

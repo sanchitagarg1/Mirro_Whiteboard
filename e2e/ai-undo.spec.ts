@@ -111,9 +111,16 @@ test('A clusters, B edits a sticky, C undoes: every browser converges and B keep
       return first?.x !== target.x && first?.x === second?.x && first?.y === second?.y;
     })
     .toBe(true);
+  // Then until C sees the same sticky as B. Compared live on both sides: a slow CI machine once read B's position just
+  // before the drag's last update landed (1331.97 vs 1341.29), so a value taken once could never match.
+  await expect
+    .poll(async () => {
+      const mine = await objectNamed(b.page, 'Slow search results (Bea)');
+      const theirs = await objectNamed(c.page, 'Slow search results (Bea)');
+      return Boolean(mine && theirs && mine.x === theirs.x && mine.y === theirs.y);
+    })
+    .toBe(true);
   const edited = await objectNamed(b.page, 'Slow search results (Bea)');
-  await expect.poll(async () => (await objectNamed(c.page, 'Slow search results'))?.text).toBe(edited?.text);
-  await expect.poll(async () => (await objectNamed(c.page, 'Slow search results'))?.x).toBe(edited?.x);
 
   // C undoes the AI change from the panel.
   await c.page.getByTestId('ai-button').click();
