@@ -16,6 +16,7 @@ import {
 } from '@mirro/shared';
 import { type FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { BoardCanvas, type CanvasHandle } from '../canvas/BoardCanvas';
+import { logOut } from '../lib/account';
 import { ApiError, api, type Me } from '../lib/api';
 import { friendlyError } from '../lib/errors';
 import { navigate } from '../lib/router';
@@ -53,7 +54,8 @@ import { SharePanel } from './SharePanel';
 import { Sidebar } from './Sidebar';
 import { TemplatesDialog } from './TemplatesDialog';
 
-type Problem = { title: string; detail: string };
+/** `switchAccount`: signed in, but this account cannot see the board; offer to sign in as someone else. */
+type Problem = { title: string; detail: string; switchAccount?: boolean };
 
 /**
  * `/board/{id}`. The tab's own link token wins (section 3: tabs opened from links are separate people); without one
@@ -98,7 +100,8 @@ export function BoardPage({ boardId }: { boardId: string }) {
           title: 'Board not found',
           detail: tabToken
             ? 'It may have been deleted (test boards are removed after 7 days).'
-            : 'It does not exist, or you do not have access. Ask one of its owners to add you.',
+            : 'It does not exist, or the account you are signed in with does not have access. Ask one of its owners to add you, or sign in with another account.',
+          switchAccount: !tabToken,
         });
       } else {
         // Offline (or the server is away): open with what this tab knew, from the copy on this device (section 5).
@@ -152,7 +155,29 @@ export function BoardPage({ boardId }: { boardId: string }) {
     [loadMe],
   );
 
-  if (problem) return <Message title={problem.title}>{problem.detail}</Message>;
+  if (problem)
+    return (
+      <Message
+        title={problem.title}
+        action={
+          problem.switchAccount && (
+            <button
+              type="button"
+              className="button primary"
+              data-testid="switch-account"
+              onClick={async () => {
+                await logOut().catch(() => undefined); // signed out either way: the cookie may already be gone
+                navigate(`/login?next=${encodeURIComponent(`/board/${boardId}`)}`);
+              }}
+            >
+              Sign in with another account
+            </button>
+          )
+        }
+      >
+        {problem.detail}
+      </Message>
+    );
   if (joining && tabToken) {
     return <JoinView boardId={boardId} token={tabToken} onJoined={onJoined} onInvalid={onInvalidLink} />;
   }
@@ -983,11 +1008,12 @@ export function Avatar({ name, color }: { name: string; color: string }) {
   );
 }
 
-function Message({ title, children }: { title: string; children: React.ReactNode }) {
+function Message({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
   return (
     <main className="shell">
       <h1>{title}</h1>
       <p>{children}</p>
+      {action && <p>{action}</p>}
       <p>
         <a href="/">Back to the start page</a>
       </p>

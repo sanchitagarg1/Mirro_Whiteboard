@@ -59,7 +59,10 @@ test('a personal workspace, a new board opened with the sign-in, edited and rena
   expect(page.url()).toContain(boardId);
 });
 
-test('a signed-out visitor to a board is sent to log in, then back to the board', async ({ page, browser }) => {
+test('a signed-out visitor to a board is sent to log in, then back to the board; the wrong account can switch', async ({
+  page,
+  browser,
+}) => {
   const owner = await newPerson(browser, 'Owner');
   const boardId = await createBoardFromHome(owner.page, "Owner's workspace", 'Private');
   await owner.close();
@@ -74,6 +77,15 @@ test('a signed-out visitor to a board is sent to log in, then back to the board'
   await page.getByRole('button', { name: 'Log in' }).click();
   // Signed in now, but not a member: the board says so instead of showing anything.
   await expect(page.getByRole('heading', { name: 'Board not found' })).toBeVisible();
+
+  // The wrong account can switch from there: signed out, then back to this board after signing in as its owner.
+  await page.getByTestId('switch-account').click();
+  await expect(page).toHaveURL(`/login?next=${encodeURIComponent(`/board/${boardId}`)}`);
+  await page.getByLabel('Email').fill(owner.email);
+  await page.getByLabel('Password').fill('long enough');
+  await page.getByRole('button', { name: 'Log in' }).click();
+  await expect(page).toHaveURL(`/board/${boardId}`);
+  await expect(page.locator('[role="status"][data-state="live"]')).toBeVisible();
 });
 
 test('an owner adds a member by email; the member’s open board turns read-only, then closes, as access changes', async ({
