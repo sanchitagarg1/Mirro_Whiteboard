@@ -1,4 +1,12 @@
+
+
 # Mirro
+
+## 🎥 Demo Video
+
+https://github.com/user-attachments/assets/d67df760-0877-43a4-bbad-d126e9a9e092
+
+
 
 A realtime collaborative whiteboard with an AI facilitator. Several people draw, write and comment on one infinite
 canvas at the same time, offline edits merge when they reconnect, and the AI clusters sticky notes, draws diagrams
